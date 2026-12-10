@@ -4,6 +4,22 @@ server:
 spring:
   application:
     name: agent-learning
+  datasource:
+    url: ${AGENT_DB_URL:jdbc:mysql://localhost:3306/agent_learning?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai}
+    username: ${AGENT_DB_USERNAME:agent_learning}
+    password: ${AGENT_DB_PASSWORD:}
+    hikari:
+      maximum-pool-size: ${AGENT_DB_POOL_SIZE:10}
+      minimum-idle: ${AGENT_DB_MIN_IDLE:2}
+      connection-timeout: 30000
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+
+mybatis-plus:
+  configuration:
+    map-underscore-to-camel-case: true
+    jdbc-type-for-null: 'null'
 
 agent:
   model:
@@ -12,3 +28,7 @@ agent:
     api-key: ${AGENT_MODEL_API_KEY}
     model: ${AGENT_MODEL_NAME}
     max-completion-tokens: 1024
+  memory:
+    redis-url: ${AGENT_REDIS_URL:redis://localhost:6379}
+    state-ttl: ${AGENT_STATE_TTL:48h}
+    max-history-messages: ${AGENT_MAX_HISTORY_MESSAGES:20}

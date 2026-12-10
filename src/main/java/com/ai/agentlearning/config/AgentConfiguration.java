@@ -1,15 +1,17 @@
-package com.example.agentlearning.config;
+package com.ai.agentlearning.config;
 
 import io.agentscope.core.ReActAgent;
 import io.agentscope.core.model.GenerateOptions;
+import io.agentscope.core.state.AgentStateStore;
 import io.agentscope.extensions.model.openai.OpenAIChatModel;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
-/** Stage 0 的 Agent 装配：一个模型 + 一个不带工具的 ReActAgent。 */
+/** Agent 装配配置：创建模型客户端和不带工具的 ReActAgent。 */
 @Configuration
 public class AgentConfiguration {
 
+    /** 创建可复用的非流式 OpenAI 兼容模型客户端。 */
     @Bean
     OpenAIChatModel chatModel(AgentProperties properties) {
         return OpenAIChatModel.builder()
@@ -35,12 +37,18 @@ public class AgentConfiguration {
                 .build();
     }
 
+    /**
+     * 创建 ReAct 推理引擎并接入按会话持久化的状态存储。
+     * 引擎由请求共享；每次调用通过 RuntimeContext 选择对应的对话状态。
+     */
     @Bean
-    ReActAgent agent(OpenAIChatModel chatModel) {
+    ReActAgent agent(OpenAIChatModel chatModel, AgentStateStore agentStateStore) {
         return ReActAgent.builder()
                 .name("learning-agent")
                 .sysPrompt("你是一个简洁、准确的问答助手。")
                 .model(chatModel)
+                // ReActAgent 按 RuntimeContext 的 userId + sessionId 读取和保存跨轮状态。这个agentStateStore实际对应MemoryConfiguration类中的TtlAgentStateStore对象
+                .stateStore(agentStateStore)//只要 ReActAgent 配置了 AgentStateStore，每次调用都传入正确的 userId 和 sessionId，AgentScope 就会自动读取该会话的历史消息，并与本轮用户提问、系统提示词等组合成模型输入，再发送给大模型，并在调用后保存更新后的状态。应用代码不需要手动拼接历史消息。
                 .build();
     }
 }
