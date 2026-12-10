@@ -1,0 +1,286 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>AgentScope · 多轮对话</title>
+    <style>
+        :root {
+            color-scheme: light;
+            --ink: #202b3c;
+            --muted: #738096;
+            --line: #e4e9f0;
+            --blue: #356cf6;
+            --blue-dark: #2456d8;
+            --surface: #ffffff;
+            --background: #f4f7fb;
+        }
+
+        * { box-sizing: border-box; }
+
+        body {
+            margin: 0;
+            min-height: 100vh;
+            background: var(--background);
+            color: var(--ink);
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
+                         "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+        }
+
+        .page { width: min(860px, calc(100% - 32px)); margin: 0 auto; padding: 56px 0; }
+
+        .eyebrow {
+            margin: 0 0 10px;
+            color: var(--blue);
+            font-size: 12px;
+            font-weight: 700;
+            letter-spacing: .12em;
+            text-transform: uppercase;
+        }
+
+        h1 { margin: 0; font-size: clamp(27px, 5vw, 38px); letter-spacing: -.04em; }
+
+        .intro { margin: 12px 0 28px; color: var(--muted); line-height: 1.7; }
+
+        .panel {
+            overflow: hidden;
+            border: 1px solid var(--line);
+            border-radius: 16px;
+            background: var(--surface);
+            box-shadow: 0 14px 40px rgba(31, 52, 87, .07);
+        }
+
+        .panel-header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 16px;
+            padding: 18px 22px;
+            border-bottom: 1px solid var(--line);
+        }
+
+        .panel-title { margin: 0; font-size: 15px; font-weight: 700; }
+
+        .header-actions { display: flex; align-items: center; gap: 12px; }
+
+        .session-id { color: var(--muted); font-size: 11px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+
+        .tag {
+            padding: 6px 9px;
+            border-radius: 999px;
+            background: #edf3ff;
+            color: #315fc8;
+            font-size: 12px;
+            white-space: nowrap;
+        }
+
+        .form { padding: 22px; }
+
+        label { display: block; margin-bottom: 10px; font-size: 13px; font-weight: 650; }
+
+        textarea {
+            display: block;
+            width: 100%;
+            min-height: 150px;
+            resize: vertical;
+            padding: 14px 15px;
+            border: 1px solid #d7deea;
+            border-radius: 10px;
+            outline: none;
+            background: #fbfcfe;
+            color: var(--ink);
+            font: inherit;
+            line-height: 1.65;
+            transition: border-color .15s, box-shadow .15s;
+        }
+
+        textarea:focus { border-color: var(--blue); box-shadow: 0 0 0 3px rgba(53, 108, 246, .12); }
+        textarea:disabled { opacity: .7; }
+
+        .form-footer {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 14px;
+            margin-top: 14px;
+        }
+
+        .hint { color: var(--muted); font-size: 12px; }
+
+        .actions { display: flex; gap: 9px; }
+
+        button {
+            min-height: 40px;
+            padding: 0 15px;
+            border: 1px solid var(--line);
+            border-radius: 9px;
+            background: #fff;
+            color: #46536a;
+            font: inherit;
+            font-size: 13px;
+            font-weight: 650;
+            cursor: pointer;
+        }
+
+        button:hover { background: #f7f9fc; }
+        button:disabled { cursor: wait; opacity: .65; }
+
+        button.primary { border-color: var(--blue); background: var(--blue); color: #fff; }
+        button.primary:hover { border-color: var(--blue-dark); background: var(--blue-dark); }
+
+        .new-chat-button { min-height: 34px; padding: 0 11px; font-size: 12px; }
+
+        .chat-history { display: grid; gap: 18px; border-top: 1px solid var(--line); padding: 22px; }
+
+        .chat-message { max-width: 88%; }
+        .chat-message.user { justify-self: end; }
+        .chat-message.assistant { justify-self: start; width: 100%; }
+        .message-label { margin: 0 0 7px; color: var(--muted); font-size: 12px; }
+        .message-content {
+            padding: 12px 15px;
+            border-radius: 12px;
+            background: #f1f4f9;
+            color: #334158;
+            line-height: 1.8;
+            white-space: pre-wrap;
+            overflow-wrap: anywhere;
+        }
+        .chat-message.user .message-content { border-bottom-right-radius: 4px; background: #eaf0ff; }
+        .chat-message.assistant .message-content { border-bottom-left-radius: 4px; }
+        .chat-message.assistant .message-content.error { background: #fff3f1; color: #a43b2e; }
+        .chat-message.assistant .message-content.pending { color: var(--muted); }
+        .empty-state { padding: 25px 12px; color: var(--muted); text-align: center; font-size: 13px; }
+
+        @media (max-width: 560px) {
+            .page { padding: 34px 0; }
+            .form, .result { padding: 17px; }
+            .panel-header { padding: 16px 17px; }
+            .form-footer { align-items: flex-start; flex-direction: column; }
+            .actions { width: 100%; }
+            .actions button { flex: 1; }
+        }
+    </style>
+</head>
+<body>
+<main class="page">
+    <p class="eyebrow">AgentScope Java 2 · 多轮对话</p>
+    <h1>和 Agent 聊一聊</h1>
+    <p class="intro">同一个会话中的问题会共享对话上下文。新建会话后，Agent 会从一段新的对话开始。</p>
+
+    <section class="panel" aria-labelledby="panel-title">
+        <div class="panel-header">
+            <h2 class="panel-title" id="panel-title">当前对话</h2>
+            <div class="header-actions">
+                <span class="session-id" id="session-id">尚未创建会话</span>
+                <button type="button" class="new-chat-button" id="new-chat-button">新建对话</button>
+            </div>
+        </div>
+
+        <div class="chat-history" id="chat-history" aria-live="polite">
+            <div class="empty-state" id="empty-state">输入第一个问题时会自动创建会话。</div>
+        </div>
+
+        <form class="form" id="ask-form">
+            <label for="question">你的问题</label>
+            <textarea id="question" name="question" maxlength="8000"
+                      placeholder="例如：用通俗的话解释一下什么是 Agent。" required></textarea>
+            <div class="form-footer">
+                <span class="hint">Ctrl + Enter 发送 · 最多 8000 个字符</span>
+                <div class="actions">
+                    <button type="submit" class="primary" id="send-button">发送提问</button>
+                </div>
+            </div>
+        </form>
+    </section>
+</main>
+
+<script src="/webjars/jquery/3.7.1/jquery.min.js"></script>
+<script>
+    $(function () {
+        const $form = $("#ask-form");
+        const $question = $("#question");
+        const $send = $("#send-button");
+        const $history = $("#chat-history");
+        const $sessionId = $("#session-id");
+        const $newChat = $("#new-chat-button");
+        let currentSessionId = null;
+
+        function setBusy(busy) {
+            $send.prop("disabled", busy).text(busy ? "正在请求…" : "发送提问");
+            $question.prop("disabled", busy);
+            $newChat.prop("disabled", busy);
+        }
+
+        function resetConversation() {
+            currentSessionId = null;
+            $sessionId.text("尚未创建会话");
+            $history.empty().append($("<div>", {
+                class: "empty-state",
+                text: "输入第一个问题时会自动创建会话。"
+            }));
+            $question.val("").prop("disabled", false).trigger("focus");
+            $send.prop("disabled", false);
+        }
+
+        function addMessage(role, label, content, extraClass) {
+            const $message = $("<article>", { class: "chat-message " + role });
+            $message.append($("<p>", { class: "message-label", text: label }));
+            const $content = $("<div>", { class: "message-content" }).text(content);
+            if (extraClass) $content.addClass(extraClass);
+            $message.append($content);
+            $history.append($message);
+            return $content;
+        }
+
+        $form.on("submit", function (event) {
+            event.preventDefault();
+            const question = $.trim($question.val());
+            if (!question) {
+                $question.trigger("focus");
+                return;
+            }
+
+            setBusy(true);
+            $history.find(".empty-state").remove();
+            addMessage("user", "你", question);
+            const $reply = addMessage("assistant", "Agent", "正在调用模型…", "pending");
+            $question.val("");
+
+            $.ajax({
+                url: "/api/ask",
+                method: "POST",
+                contentType: "application/json; charset=utf-8",
+                dataType: "json",
+                data: JSON.stringify({ sessionId: currentSessionId, question: question }),
+                timeout: 120000
+            }).done(function (response) {
+                currentSessionId = response.sessionId;
+                $sessionId.text("会话 " + currentSessionId.slice(0, 8));
+                $reply.removeClass("pending").text(response.answer || "模型返回了空回答。");
+            }).fail(function (xhr, textStatus) {
+                let message = "请求失败，请检查模型配置和服务日志。";
+                if (textStatus === "timeout") {
+                    message = "请求超时，请稍后重试，或检查模型服务是否可用。";
+                } else if (xhr.responseJSON && xhr.responseJSON.message) {
+                    message = xhr.responseJSON.message;
+                }
+                $reply.removeClass("pending").addClass("error").text(message);
+            }).always(function () {
+                setBusy(false);
+                $question.trigger("focus");
+            });
+        });
+
+        $newChat.on("click", function () {
+            resetConversation();
+        });
+
+        $question.on("keydown", function (event) {
+            if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
+                $form.trigger("submit");
+            }
+        });
+    });
+</script>
+</body>
+</html>

@@ -1,0 +1,14 @@
+server:
+  port: 8080
+
+spring:
+  application:
+    name: agent-learning
+
+agent:
+  model:
+    # 兼容 OpenAI Chat Completions 协议的服务地址，例如 https://api.openai.com/v1
+    base-url: ${AGENT_MODEL_BASE_URL}
+    api-key: ${AGENT_MODEL_API_KEY}
+    model: ${AGENT_MODEL_NAME}
+    max-completion-tokens: 1024

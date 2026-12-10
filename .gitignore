@@ -1,0 +1,12 @@
+# 本地密钥和环境配置
+.env
+.env.local
+
+# Maven 构建产物
+target/
+
+# IDE 和系统文件
+.idea/
+*.iml
+.vscode/
+.DS_Store
