@@ -3,9 +3,8 @@ package com.ai.agentlearning.controller;
 import com.ai.agentlearning.dto.ConversationSessionsResponse;
 import com.ai.agentlearning.dto.QuestionRequest;
 import com.ai.agentlearning.dto.SessionHistoryResponse;
-import com.ai.agentlearning.dto.StreamChunk;
-import com.ai.agentlearning.dto.StreamSession;
 import com.ai.agentlearning.service.ConversationService;
+import jakarta.annotation.Resource;
 import jakarta.validation.Valid;
 import java.util.Map;
 import java.util.UUID;
@@ -27,12 +26,8 @@ import reactor.core.publisher.Flux;
 public class QuestionController {
 
     /** 对话业务服务；Controller 不直接依赖 Agent、Repository 或 Mapper。 */
-    private final ConversationService conversationService;
-
-    /** 通过构造器注入对话业务服务。 */
-    public QuestionController(ConversationService conversationService) {
-        this.conversationService = conversationService;
-    }
+    @Resource
+    private ConversationService conversationService;
 
     /**
      * 流式回答一轮问题；首次请求不传 sessionId 时由业务服务创建会话。
@@ -49,24 +44,24 @@ public class QuestionController {
      */
     @PostMapping(value = "/ask", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public Flux<ServerSentEvent<Map<String, Object>>> ask(@Valid @RequestBody QuestionRequest request) {
-        StreamSession session = conversationService.askStream(request);
-        // start 帧由 Controller 直接拼装：它不属于业务事件，只为让响应头和 sessionId
-        // 尽早到达前端，避免模型首字较慢时客户端长时间收不到任何字节。
-        Flux<ServerSentEvent<Map<String, Object>>> start = Flux.just(ServerSentEvent.<Map<String, Object>>builder()
-                .event("start")
-                .data(Map.of("sessionId", session.sessionId()))
-                .build());
-        Flux<ServerSentEvent<Map<String, Object>>> body = session.chunks()
-                .map(QuestionController::toServerSentEvent);
-        return Flux.concat(start, body);
-    }
+        // 事件序列（含 start 帧）全部由业务层产出，HTTP 层只做协议包装：
+        // 事件名与载荷都来自业务层，这里不做任何业务判断。
+        /**
+         * // ① 拿到 Flux<StreamChunk>
+         *     .map(chunk -> ServerSentEvent...);    ② 逐个换成 Flux<ServerSentEvent>
+         *map 的语义是：流的元素个数不变，只把每个元素换成另一种类型，由StreamChunk转为ServerSentEvent<Map<String, Object>>
 
-    /** 把业务事件包装成 SSE 帧；事件名与载荷都来自业务层，HTTP 层不做业务判断。 */
-    private static ServerSentEvent<Map<String, Object>> toServerSentEvent(StreamChunk chunk) {
-        return ServerSentEvent.<Map<String, Object>>builder()
-                .event(chunk.event())
-                .data(chunk.data())
-                .build();
+         .event(chunk.event())   // SSE 的 event: 行 → "start" / "delta" / "done" / "error"
+         .data(chunk.data())     // SSE 的 data: 行  → {"text":"好"}
+         .build()                // 产出 ServerSentEvent 对象
+
+
+         */
+        return conversationService.askStream(request)
+                .map(chunk -> ServerSentEvent.<Map<String, Object>>builder()
+                        .event(chunk.event())
+                        .data(chunk.data())
+                        .build());
     }
 
     /** 返回当前用户最近的会话摘要。 */

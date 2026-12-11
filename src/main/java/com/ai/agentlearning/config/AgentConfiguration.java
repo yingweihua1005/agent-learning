@@ -48,7 +48,9 @@ public class AgentConfiguration {
                 .name("learning-agent")
                 .sysPrompt("你是一个简洁、准确的问答助手。")
                 .model(chatModel)
-                // ReActAgent 按 RuntimeContext 的 userId + sessionId 读取和保存跨轮状态。这个agentStateStore实际对应MemoryConfiguration类中的TtlAgentStateStore对象
+                // ReActAgent 按 RuntimeContext 的 userId + sessionId 读取和保存跨轮状态。
+                // 这个agentStateStore实际对应MemoryConfiguration类中的TtlAgentStateStore对象
+                //agentStateStore 是 Spring 注入的——容器启动时把 MemoryConfiguration 造好的那个 bean 塞进来
                 .stateStore(agentStateStore)//只要 ReActAgent 配置了 AgentStateStore，每次调用都传入正确的 userId 和 sessionId，AgentScope 就会自动读取该会话的历史消息，并与本轮用户提问、系统提示词等组合成模型输入，再发送给大模型，并在调用后保存更新后的状态。应用代码不需要手动拼接历史消息。
                 // 显式指定冲突策略为 FAIL。builder 不设置时默认取 OVERWRITE：CAS 冲突后仍会读回最新版本
                 // 无条件写回，只打一条 warn 日志——这正是「状态互相覆盖」的静默数据损坏。

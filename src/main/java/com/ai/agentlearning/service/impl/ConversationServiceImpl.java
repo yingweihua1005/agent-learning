@@ -11,19 +11,19 @@ import com.ai.agentlearning.dto.ConversationSessionsResponse;
 import com.ai.agentlearning.dto.QuestionRequest;
 import com.ai.agentlearning.dto.SessionHistoryResponse;
 import com.ai.agentlearning.dto.StreamChunk;
-import com.ai.agentlearning.dto.StreamSession;
-import com.ai.agentlearning.entity.ConversationSession;
 import com.ai.agentlearning.entity.Turn;
 import com.ai.agentlearning.exception.ConversationNotFoundException;
 import com.ai.agentlearning.exception.SessionBusyException;
 import com.ai.agentlearning.repository.ConversationSessionRepository;
 import com.ai.agentlearning.repository.TurnRepository;
 import com.ai.agentlearning.service.ConversationService;
+import com.ai.agentlearning.service.TurnTransactionService;
 import io.agentscope.core.event.AgentEvent;
 import io.agentscope.core.event.AgentResultEvent;
 import io.agentscope.core.event.TextBlockDeltaEvent;
 import io.agentscope.core.message.Msg;
 import io.agentscope.core.state.ConcurrentSessionModificationException;
+import jakarta.annotation.Resource;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.util.ArrayList;
@@ -35,8 +35,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.PlatformTransactionManager;
-import org.springframework.transaction.support.TransactionTemplate;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.SynchronousSink;
 
@@ -64,6 +62,10 @@ import reactor.core.publisher.SynchronousSink;
  *   <li>AgentScope 乐观锁（{@code ConflictPolicy.FAIL}）——最后兜底，只在锁租约过期或
  *       Redis 抖动导致两个请求短暂重叠时才会触发，冲突即 409。</li>
  * </ol>
+ *
+ * <p><b>事务边界不在本类</b>：需要多表原子性的两个写操作（建会话+插轮次、置完成+更新活跃时间）
+ * 放在 {@link TurnTransactionService} 的实现类里用 {@code @Transactional} 声明。本类注入该接口
+ * 并通过代理调用，而不是自己开事务——同类内部调用绕过 AOP 代理，注解会静默失效。
  */
 @Service
 public class ConversationServiceImpl implements ConversationService {
@@ -80,33 +82,23 @@ public class ConversationServiceImpl implements ConversationService {
     private static final String SESSION_LOCK_PREFIX = "agent-learning:lock:session:";
 
     /** 执行 Agent 调用及短期状态恢复、裁剪和删除。 */
-    private final AgentRuntime agentRuntime;
+    @Resource
+    private AgentRuntime agentRuntime;
     /** 会话表数据访问层。 */
-    private final ConversationSessionRepository sessionRepository;
+    @Resource
+    private ConversationSessionRepository sessionRepository;
     /** turn 表数据访问层。 */
-    private final TurnRepository turnRepository;
+    @Resource
+    private TurnRepository turnRepository;
     /** 短期记忆上下文消息数量配置。 */
-    private final MemoryProperties memoryProperties;
+    @Resource
+    private MemoryProperties memoryProperties;
     /** 会话级分布式锁服务。 */
-    private final RedisLockService lockService;
-    /** 用于确保跨 Repository 的多表写入处于同一个数据库事务。 */
-    private final TransactionTemplate transactionTemplate;
-
-    /** 使用构造器注入业务实现所需的 Agent、Repository、锁服务和事务管理器。 */
-    public ConversationServiceImpl(
-            AgentRuntime agentRuntime,
-            ConversationSessionRepository sessionRepository,
-            TurnRepository turnRepository,
-            MemoryProperties memoryProperties,
-            RedisLockService lockService,
-            PlatformTransactionManager transactionManager) {
-        this.agentRuntime = agentRuntime;
-        this.sessionRepository = sessionRepository;
-        this.turnRepository = turnRepository;
-        this.memoryProperties = memoryProperties;
-        this.lockService = lockService;
-        this.transactionTemplate = new TransactionTemplate(transactionManager);
-    }
+    @Resource
+    private RedisLockService lockService;
+    /** 跨表写入的事务边界；注入接口由代理调用，自身标注 {@code @Transactional} 不生效。 */
+    @Resource
+    private TurnTransactionService turnTransactionService;
 
     /**
      * 以流式方式执行一轮问答。
@@ -119,10 +111,10 @@ public class ConversationServiceImpl implements ConversationService {
      * 包括流内的模型调用、落库和压缩——因为这些步骤都会读写同一份 AgentState。
      *
      * @param request 提问请求；首次提问可不传 sessionId
-     * @return 已确定的 sessionId 与本轮事件流
+     * @return 本轮事件流；首元素是带 sessionId 的 {@code start} 事件，订阅后才会发起模型调用
      */
     @Override
-    public StreamSession askStream(QuestionRequest request) {
+    public Flux<StreamChunk> askStream(QuestionRequest request) {
         String sessionId = normalizeSessionId(request.sessionId());
         boolean newSession = sessionId == null;
         if (newSession) {
@@ -146,10 +138,10 @@ public class ConversationServiceImpl implements ConversationService {
             if (replay != null) {
                 // 命中已完成轮次：直接释放锁，返回原回答，不重复调用模型。
                 lock.release();
-                return new StreamSession(sessionId, Flux.just(doneChunk(sessionId, replay.getAnswer())));
+                return Flux.just(startChunk(sessionId), doneChunk(sessionId, replay.getAnswer()));
             }
 
-            // 创建新会话（如有需要）和本轮 RUNNING 记录。
+            // 创建新会话（如有需要）和本轮 RUNNING 记录；两步在同一事务内。
             createRunningTurn(newSession, sessionId, turnId, request.question(), request.requestId());
             // Redis 中没有短期状态时，使用数据库读取的完整轮次恢复 AgentState。
             agentRuntime.restoreStateIfMissing(
@@ -162,7 +154,9 @@ public class ConversationServiceImpl implements ConversationService {
             throw exception;
         }
 
-        return new StreamSession(sessionId, buildChunks(sessionId, turnId, request.question(), lock));
+        return Flux.concat(
+                Flux.just(startChunk(sessionId)),
+                buildChunks(sessionId, turnId, request.question(), lock));
     }
 
     /**
@@ -298,6 +292,19 @@ public class ConversationServiceImpl implements ConversationService {
     }
 
     /**
+     * 构造 {@code start} 事件；它是流的第一个元素，用于尽早把 sessionId 交给前端。
+     *
+     * <p>放在业务层而不是 Controller 拼装：事件序列（start → delta → done/error）是业务协议，
+     * 正常生成与幂等重放两条路径都要发 start，由业务层统一产出可避免两条路径不一致。
+     *
+     * @param sessionId 会话标识
+     * @return {@code start} 事件
+     */
+    private StreamChunk startChunk(String sessionId) {
+        return new StreamChunk("start", Map.of("sessionId", sessionId));
+    }
+
+    /**
      * 构造 {@code done} 事件；正常完成与幂等重放共用同一份格式，前端无需区分来源。
      *
      * @param sessionId 会话标识
@@ -396,10 +403,11 @@ public class ConversationServiceImpl implements ConversationService {
     }
 
     /**
-     * 在一个数据库事务中创建新会话（如有需要）和本轮 RUNNING 记录。
+     * 委托事务服务建会话并插入 RUNNING 轮次，并捕获唯一索引冲突。
      *
-     * <p>插入撞唯一索引 {@code uk_turn_session_request_id} 时抛 {@link DuplicateKeyException}，
-     * 说明有相同 requestId 的轮次在抢锁窗口内被并发插入，交给调用方按「同一请求正在处理」处理。
+     * <p>捕获必须放在事务边界<b>之外</b>：{@code DuplicateKeyException} 抛出时事务已被标记
+     * 回滚，在事务方法内部 catch 会让异常不再上抛、事务反而继续提交。事务方法本身
+     * 不处理该异常，由本方法接住后转成 409 语义的 {@link SessionBusyException}。
      *
      * @param newSession 是否为首次提问（需要新建会话）
      * @param sessionId  会话标识
@@ -410,22 +418,8 @@ public class ConversationServiceImpl implements ConversationService {
     private void createRunningTurn(boolean newSession, String sessionId, String turnId,
             String question, String requestId) {
         try {
-            transactionTemplate.executeWithoutResult(status -> {
-                if (newSession) {
-                    ConversationSession session = new ConversationSession();
-                    session.setSessionId(sessionId);
-                    session.setUserId(FIXED_USER_ID);
-                    session.setTitle(titleFrom(question));
-                    if (!sessionRepository.save(session)) {
-                        throw new IllegalStateException("创建会话失败");
-                    }
-                } else if (!sessionRepository.existsByUser(FIXED_USER_ID, sessionId)) {
-                    throw new ConversationNotFoundException("会话不存在");
-                }
-                if (!turnRepository.insertRunning(FIXED_USER_ID, sessionId, turnId, question, requestId)) {
-                    throw new IllegalStateException("创建问答轮次失败");
-                }
-            });
+            turnTransactionService.createRunningTurn(
+                    FIXED_USER_ID, newSession, sessionId, turnId, question, requestId);
         } catch (DuplicateKeyException exception) {
             // 唯一索引是幂等的最后一道防线：锁内的幂等检查已经查过一次，这里仍冲突
             // 只可能是锁租约过期后另一个请求插入了相同 requestId。
@@ -434,16 +428,9 @@ public class ConversationServiceImpl implements ConversationService {
         }
     }
 
-    /** 在同一数据库事务中提交最终回答并更新会话活跃时间。 */
+    /** 委托事务服务在同一数据库事务中提交最终回答并更新会话活跃时间。 */
     private void completeTurn(String sessionId, String turnId, String answer) {
-        transactionTemplate.executeWithoutResult(status -> {
-            if (!turnRepository.complete(FIXED_USER_ID, sessionId, turnId, answer)) {
-                throw new IllegalStateException("找不到处理中轮次，无法提交本轮回复");
-            }
-            if (!sessionRepository.touch(FIXED_USER_ID, sessionId)) {
-                throw new ConversationNotFoundException("会话不存在");
-            }
-        });
+        turnTransactionService.completeTurn(FIXED_USER_ID, sessionId, turnId, answer);
     }
 
     /** 读取最近已完成轮次并转换为 AgentScope 所需的用户、助手上下文消息。 */
@@ -484,12 +471,6 @@ public class ConversationServiceImpl implements ConversationService {
         } catch (RuntimeException exception) {
             LOGGER.warn("清除 Redis 短期状态失败，sessionId={}", sessionId, exception);
         }
-    }
-
-    /** 使用首个问题生成会话标题，并按数据库字段长度截断。 */
-    private String titleFrom(String question) {
-        String normalized = question.strip().replaceAll("\\s+", " ");
-        return normalized.length() <= 200 ? normalized : normalized.substring(0, 197) + "...";
     }
 
     /** 将可选的会话 ID 标准化；首次提问时允许不传 ID。 */

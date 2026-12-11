@@ -4,7 +4,9 @@ import com.ai.agentlearning.config.ConcurrencyProperties;
 import com.ai.agentlearning.exception.LockUnavailableException;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
+import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
+import jakarta.annotation.Resource;
 import java.time.Duration;
 import java.util.List;
 import java.util.UUID;
@@ -67,24 +69,33 @@ public class RedisLockService {
     private static final long MIN_RENEW_INTERVAL_MILLIS = 1000L;
 
     /** 状态存储与锁共用的 Redis 客户端。 */
-    private final JedisPooled jedis;
+    @Resource
+    private JedisPooled jedis;
     /** 并发配置：租约时长与最长持有时长。 */
-    private final ConcurrencyProperties properties;
+    @Resource
+    private ConcurrencyProperties properties;
+    /** 指标注册表；Counter 注册需要它。 */
+    @Resource
+    private MeterRegistry meterRegistry;
     /** 看门狗续期用的调度器；线程设为守护线程，不阻止 JVM 退出。 */
-    private final ScheduledExecutorService renewalExecutor;
+    private ScheduledExecutorService renewalExecutor;
     /** 加锁成功计数。 */
-    private final Counter acquiredCounter;
+    private Counter acquiredCounter;
     /** 加锁因被他人占用而失败计数。 */
-    private final Counter busyCounter;
+    private Counter busyCounter;
     /** 加锁因 Redis 故障而失败计数。 */
-    private final Counter errorCounter;
+    private Counter errorCounter;
     /** 续期失败（锁已丢失或已达最长持有时长）计数。 */
-    private final Counter renewalLostCounter;
+    private Counter renewalLostCounter;
 
-    /** 使用构造器注入 Redis 客户端、并发配置与指标注册表。 */
-    public RedisLockService(JedisPooled jedis, ConcurrencyProperties properties, MeterRegistry meterRegistry) {
-        this.jedis = jedis;
-        this.properties = properties;
+    /**
+     * 依赖注入完成后创建续期调度器并注册四个 Counter。
+     *
+     * <p>这两件事都依赖注入进来的 {@code meterRegistry}，因此放在 {@code @PostConstruct}
+     * 而不是字段声明处——字段注入的赋值发生在本方法之前，这里可以安全使用。
+     */
+    @PostConstruct
+    public void init() {
         this.renewalExecutor = Executors.newScheduledThreadPool(2, runnable -> {
             Thread thread = new Thread(runnable, "session-lock-renewal");
             // 守护线程：应用退出时不必等续期任务结束，避免关闭流程被卡住。

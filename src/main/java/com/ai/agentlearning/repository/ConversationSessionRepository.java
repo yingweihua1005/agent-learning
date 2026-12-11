@@ -2,8 +2,10 @@ package com.ai.agentlearning.repository;
 
 import com.ai.agentlearning.entity.ConversationSession;
 import com.ai.agentlearning.mapper.ConversationSessionMapper;
+import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import jakarta.annotation.Resource;
 import java.time.LocalDateTime;
 import java.util.List;
 import org.springframework.stereotype.Repository;
@@ -13,12 +15,13 @@ import org.springframework.stereotype.Repository;
 public class ConversationSessionRepository extends BaseRepository<ConversationSession> {
 
     /** 会话实体对应的强类型 Mapper。 */
-    private final ConversationSessionMapper sessionMapper;
+    @Resource
+    private ConversationSessionMapper sessionMapper;
 
-    /** 通过构造器注入会话 Mapper。 */
-    public ConversationSessionRepository(ConversationSessionMapper sessionMapper) {
-        super(sessionMapper);
-        this.sessionMapper = sessionMapper;
+    /** 把具体类型的 Mapper 交给基类复用；字段注入已完成赋值，此处直接返回。 */
+    @Override
+    protected BaseMapper<ConversationSession> mapper() {
+        return sessionMapper;
     }
 
     /** 判断会话是否属于指定用户。 */

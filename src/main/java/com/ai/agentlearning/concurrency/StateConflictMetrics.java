@@ -3,6 +3,8 @@ package com.ai.agentlearning.concurrency;
 import io.agentscope.core.ReActAgent;
 import io.micrometer.core.instrument.Gauge;
 import io.micrometer.core.instrument.MeterRegistry;
+import jakarta.annotation.PostConstruct;
+import jakarta.annotation.Resource;
 import org.springframework.stereotype.Component;
 
 /**
@@ -21,16 +23,20 @@ import org.springframework.stereotype.Component;
 public class StateConflictMetrics {
 
     /** AgentScope ReActAgent 单例；冲突计数由框架维护。 */
-    private final ReActAgent agent;
+    @Resource
+    private ReActAgent agent;
+    /** 指标注册表；Gauge 注册需要它。 */
+    @Resource
+    private MeterRegistry meterRegistry;
 
     /**
-     * 注册冲突计数 Gauge。
+     * 依赖注入完成后注册冲突计数 Gauge。
      *
-     * @param agent         ReActAgent 单例
-     * @param meterRegistry 指标注册表
+     * <p>注册动作依赖 {@code agent} 与 {@code meterRegistry} 都已就位，因此放在
+     * {@code @PostConstruct} 而不是字段声明处——字段注入的赋值发生在本方法之前。
      */
-    public StateConflictMetrics(ReActAgent agent, MeterRegistry meterRegistry) {
-        this.agent = agent;
+    @PostConstruct
+    public void registerGauge() {
         // Gauge 每次被采集时回调，这里读的是框架当前值，不需要自己维护状态。
         Gauge.builder("agent.state.conflicts", agent, ReActAgent::getStateConflictCount)
                 .description("AgentScope 乐观锁 CAS 冲突累计次数；会话锁生效后应接近零")

@@ -1,6 +1,7 @@
 package com.ai.agentlearning.config;
 
-import com.ai.agentlearning.service.impl.TurnSweeper;
+import com.ai.agentlearning.service.TurnSweeper;
+import jakarta.annotation.Resource;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.context.annotation.Configuration;
@@ -18,7 +19,7 @@ import org.springframework.scheduling.config.ScheduledTaskRegistrar;
  * {@code Duration} 交给调度器，语义无歧义。
  *
  * <p>调度器只负责「按间隔触发」，<b>不保证多实例互斥</b>。真正保证多 Pod 下只有一个实例
- * 执行扫描的是 {@link TurnSweeper} 内部的分布式锁——每个 Pod 都会按时触发，
+ * 执行扫描的是 {@link TurnSweeper} 实现类内部的分布式锁——每个 Pod 都会按时触发，
  * 但只有一个能抢到锁真正执行。
  */
 @Configuration
@@ -28,15 +29,11 @@ public class SchedulingConfiguration implements SchedulingConfigurer {
     private static final Logger LOGGER = LoggerFactory.getLogger(SchedulingConfiguration.class);
 
     /** 孤儿轮次回收任务。 */
-    private final TurnSweeper turnSweeper;
+    @Resource
+    private TurnSweeper turnSweeper;
     /** 并发配置：提供扫描间隔。 */
-    private final ConcurrencyProperties properties;
-
-    /** 使用构造器注入回收任务与并发配置。 */
-    public SchedulingConfiguration(TurnSweeper turnSweeper, ConcurrencyProperties properties) {
-        this.turnSweeper = turnSweeper;
-        this.properties = properties;
-    }
+    @Resource
+    private ConcurrencyProperties properties;
 
     /**
      * 注册孤儿回收任务。
