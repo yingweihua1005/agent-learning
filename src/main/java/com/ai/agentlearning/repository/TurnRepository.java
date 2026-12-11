@@ -21,11 +21,22 @@ public class TurnRepository extends BaseRepository<Turn> {
         this.turnMapper = turnMapper;
     }
 
-    /** 创建一条处理中轮次；本次提问和最终回答保存在同一行。 */
-    public boolean insertRunning(String userId, String sessionId, String turnId, String question) {
+    /**
+     * 创建一条处理中轮次；本次提问和最终回答保存在同一行。
+     *
+     * @param userId    提问用户标识
+     * @param sessionId 所属会话标识
+     * @param turnId    服务端生成的轮次标识
+     * @param question  用户本轮提问
+     * @param requestId 客户端幂等键；未提供时为 null
+     * @return 是否恰好插入一行
+     */
+    public boolean insertRunning(String userId, String sessionId, String turnId,
+            String question, String requestId) {
         LocalDateTime now = LocalDateTime.now();
         Turn turn = new Turn();
         turn.setTurnId(turnId);
+        turn.setRequestId(requestId);
         turn.setSessionId(sessionId);
         turn.setUserId(userId);
         turn.setUserMessage(question);
@@ -50,7 +61,18 @@ public class TurnRepository extends BaseRepository<Turn> {
                 .set(Turn::getUpdatedAt, now)) == 1;
     }
 
-    /** 仅将仍在处理的轮次置为失败，避免覆盖已经完成的终态。 */
+    /**
+     * 仅将仍在处理的轮次置为失败，避免覆盖已经完成的终态。
+     *
+     * <p>同时把 {@code request_id} 置为 NULL：唯一索引 {@code uk_turn_session_request_id}
+     * 只允许一条有效轮次占用某个 requestId，失败后必须释放这个槽位，否则客户端用同一
+     * requestId 重试时会撞唯一键。成功完成的轮次<b>不</b>释放——重试应该拿到同一个回答。
+     *
+     * @param sessionId 所属会话标识
+     * @param turnId    轮次标识
+     * @param reason    对用户脱敏后的失败原因
+     * @return 是否恰好更新了一行
+     */
     public boolean fail(String sessionId, String turnId, String reason) {
         LocalDateTime now = LocalDateTime.now();
         return turnMapper.update(null, new LambdaUpdateWrapper<Turn>()
@@ -59,6 +81,7 @@ public class TurnRepository extends BaseRepository<Turn> {
                 .eq(Turn::getStatus, "RUNNING")
                 .set(Turn::getStatus, "FAILED")
                 .set(Turn::getErrorReason, reason)
+                .set(Turn::getRequestId, null)
                 .set(Turn::getFinishedAt, now)
                 .set(Turn::getUpdatedAt, now)) == 1;
     }
@@ -69,6 +92,9 @@ public class TurnRepository extends BaseRepository<Turn> {
      * <p>与 {@link #fail} 分开是因为语义不同：中断是客户端行为（用户关页面、切会话），
      * 不是系统故障，错误原因不应展示成「模型调用失败」。同样带 {@code status = RUNNING}
      * 条件，避免把已经落 SUCCEEDED 的终态改回中断。
+     *
+     * <p>与 {@link #fail} 一样释放 {@code request_id} 槽位：中断的轮次没有产出回答，
+     * 客户端用同一 requestId 重试应当被允许。
      *
      * @param sessionId 所属会话标识
      * @param turnId    轮次标识
@@ -83,8 +109,31 @@ public class TurnRepository extends BaseRepository<Turn> {
                 .eq(Turn::getStatus, "RUNNING")
                 .set(Turn::getStatus, "INTERRUPTED")
                 .set(Turn::getErrorReason, reason)
+                .set(Turn::getRequestId, null)
                 .set(Turn::getFinishedAt, now)
                 .set(Turn::getUpdatedAt, now)) == 1;
+    }
+
+    /**
+     * 按会话与客户端幂等键查询轮次。
+     *
+     * <p>用于重试去重：同一次用户意图重复提交时，先看这个 requestId 是否已经落过轮次，
+     * 再决定是返回已有结果、拒绝，还是正常新建。
+     *
+     * @param sessionId 所属会话标识
+     * @param requestId 客户端幂等键
+     * @return 匹配的轮次；不存在时返回 null
+     */
+    public Turn findBySessionAndRequestId(String sessionId, String requestId) {
+        if (requestId == null) {
+            return null;
+        }
+        return turnMapper.selectOne(new LambdaQueryWrapper<Turn>()
+                .eq(Turn::getSessionId, sessionId)
+                .eq(Turn::getRequestId, requestId)
+                // 理论上唯一索引保证最多一行；显式排序让行为在极端情况下也可预期。
+                .orderByDesc(Turn::getId)
+                .last("LIMIT 1"));
     }
 
     /** 查询最近完成的轮次，供 Redis 状态过期后恢复 Agent 上下文。 */
@@ -106,5 +155,30 @@ public class TurnRepository extends BaseRepository<Turn> {
             query.lt(Turn::getId, beforeTurnId);
         }
         return turnMapper.selectList(query.orderByDesc(Turn::getId).last("LIMIT " + limit));
+    }
+
+    /**
+     * 批量回收超时仍停在 RUNNING 的孤儿轮次。
+     *
+     * <p>进程在模型调用中途崩溃（OOM、Pod 被驱逐）时，轮次会永远停在 RUNNING。
+     * 本方法把创建时间早于阈值的 RUNNING 行置为 INTERRUPTED，并释放其 {@code request_id} 槽位。
+     *
+     * <p>带 {@code status = RUNNING} 条件保证只改真正超时的行：正常轮次在收口时会先于
+     * 回收任务把状态改掉，这里不会误伤。
+     *
+     * @param createdBefore 创建时间早于该时刻的 RUNNING 行才会被回收
+     * @param reason        写入 error_reason 的脱敏原因
+     * @return 被回收的行数
+     */
+    public int expireOrphans(LocalDateTime createdBefore, String reason) {
+        LocalDateTime now = LocalDateTime.now();
+        return turnMapper.update(null, new LambdaUpdateWrapper<Turn>()
+                .eq(Turn::getStatus, "RUNNING")
+                .lt(Turn::getCreatedAt, createdBefore)
+                .set(Turn::getStatus, "INTERRUPTED")
+                .set(Turn::getErrorReason, reason)
+                .set(Turn::getRequestId, null)
+                .set(Turn::getFinishedAt, now)
+                .set(Turn::getUpdatedAt, now));
     }
 }

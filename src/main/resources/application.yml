@@ -32,3 +32,21 @@ agent:
     redis-url: ${AGENT_REDIS_URL:redis://localhost:6379}
     state-ttl: ${AGENT_STATE_TTL:48h}
     max-history-messages: ${AGENT_MAX_HISTORY_MESSAGES:20}
+  concurrency:
+    # 会话锁单次租约。租约是防止进程崩溃后永久占死会话的兜底，正常路径由看门狗续期，
+    # 因此不需要覆盖单轮模型调用的 P99。
+    session-lock-ttl: ${AGENT_SESSION_LOCK_TTL:15s}
+    # 会话锁最长持有时长。到点后停止续期让锁自然过期，避免业务卡死时无限续期把会话锁死。
+    session-lock-max-hold: ${AGENT_SESSION_LOCK_MAX_HOLD:5m}
+    # 轮次 RUNNING 超过该时长视为孤儿；必须 >= 1.5 倍最长持有时长，由启动校验强制。
+    orphan-turn-timeout: ${AGENT_ORPHAN_TURN_TIMEOUT:10m}
+    orphan-sweep-interval: ${AGENT_ORPHAN_SWEEP_INTERVAL:1m}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,metrics
+  endpoint:
+    health:
+      show-details: never

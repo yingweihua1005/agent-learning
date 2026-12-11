@@ -18,6 +18,15 @@ public class Turn {
     /** 对外使用的轮次 UUID。 */
     private String turnId;
 
+    /**
+     * 客户端提供的幂等键；同一 session 内相同取值的有效轮次只能有一条。
+     *
+     * <p>与 {@link #turnId} 的区别：{@code turnId} 由服务端每轮重新生成，客户端重试时会变；
+     * {@code requestId} 由客户端为「一次用户意图」生成，重试时不变。未提供时为 null，
+     * 此时该轮次没有幂等保护。
+     */
+    private String requestId;
+
     /** 所属会话 UUID。 */
     private String sessionId;
 

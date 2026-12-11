@@ -9,7 +9,7 @@ import redis.clients.jedis.JedisPooled;
 
 /** 创建 Redis 客户端和带空闲过期时间的 AgentScope 状态存储。 */
 @Configuration
-@EnableConfigurationProperties(MemoryProperties.class)
+@EnableConfigurationProperties({MemoryProperties.class, ConcurrencyProperties.class})
 public class MemoryConfiguration {
 
     /** 创建 Redis 连接池，并在应用关闭时由 Spring 释放资源。 */

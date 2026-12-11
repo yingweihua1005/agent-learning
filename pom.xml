@@ -80,6 +80,11 @@
             <artifactId>agentscope-extensions-redis</artifactId>
             <version>${agentscope.version}</version>
         </dependency>
+        <!-- 暴露会话锁、CAS 冲突与孤儿回收的运行指标；仅用于观测，不影响业务链路。 -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-actuator</artifactId>
+        </dependency>
     </dependencies>
 
     <build>

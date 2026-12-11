@@ -3,6 +3,7 @@ package com.ai.agentlearning.config;
 import io.agentscope.core.ReActAgent;
 import io.agentscope.core.model.GenerateOptions;
 import io.agentscope.core.state.AgentStateStore;
+import io.agentscope.core.state.ConflictPolicy;
 import io.agentscope.extensions.model.openai.OpenAIChatModel;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -49,6 +50,13 @@ public class AgentConfiguration {
                 .model(chatModel)
                 // ReActAgent 按 RuntimeContext 的 userId + sessionId 读取和保存跨轮状态。这个agentStateStore实际对应MemoryConfiguration类中的TtlAgentStateStore对象
                 .stateStore(agentStateStore)//只要 ReActAgent 配置了 AgentStateStore，每次调用都传入正确的 userId 和 sessionId，AgentScope 就会自动读取该会话的历史消息，并与本轮用户提问、系统提示词等组合成模型输入，再发送给大模型，并在调用后保存更新后的状态。应用代码不需要手动拼接历史消息。
+                // 显式指定冲突策略为 FAIL。builder 不设置时默认取 OVERWRITE：CAS 冲突后仍会读回最新版本
+                // 无条件写回，只打一条 warn 日志——这正是「状态互相覆盖」的静默数据损坏。
+                // FAIL 让冲突以 ConcurrentSessionModificationException 形式暴露出来，由
+                // ApiExceptionHandler 转成 HTTP 409，交给调用方决定是否重试。
+                // 选用 FAIL 而非 APPEND_MERGE：合并策略一旦有 bug，产生的脏上下文会污染
+                // 后续所有轮次且难以排查；快速失败比静默合并更符合工业级做法。
+                .conflictPolicy(ConflictPolicy.FAIL)
                 .build();
     }
 }

@@ -269,6 +269,24 @@
         let activeStream = null;
 
         /**
+         * 生成一次提问的幂等键。浏览器原生 randomUUID 在非 HTTPS 上下文里不可用，
+         * 因此用 getRandomValues 兜底；两者都不可用时退化为时间戳加随机数。
+         * 幂等键的作用：同一次用户意图（网络重试、手动重发）重复提交时，
+         * 服务端只执行一次，已完成的重试直接返回原回答。
+         */
+        function newRequestId() {
+            if (window.crypto && typeof window.crypto.randomUUID === "function") {
+                return window.crypto.randomUUID();
+            }
+            if (window.crypto && window.crypto.getRandomValues) {
+                const bytes = new Uint8Array(16);
+                window.crypto.getRandomValues(bytes);
+                return Array.from(bytes, function (b) { return b.toString(16).padStart(2, "0"); }).join("");
+            }
+            return Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 12);
+        }
+
+        /**
          * 把 SSE 字节流解析成事件帧。fetch 返回的 chunk 是按字节切的，一个帧可能被拆开、多个帧也可能粘连，
          * 所以必须按空行分帧并缓存未完成的尾巴；data 里的中文跨 chunk 时还要靠 {stream:true} 的 decoder 拼接。
          */
@@ -465,21 +483,33 @@
             let buffer = "";
             let answer = "";
             const decoder = new TextDecoder("utf-8");
+            // 每次提交生成一个新的幂等键。浏览器自动重试不会复用它（fetch 不自动重试 POST），
+            // 但用户手动重发同一问题、或脚本调用本函数重试时会带上同一个值。
+            const requestId = newRequestId();
 
             try {
                 const response = await fetch("/api/ask", {
                     method: "POST",
                     headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({ sessionId: currentSessionId, question: question }),
+                    body: JSON.stringify({
+                        sessionId: currentSessionId,
+                        question: question,
+                        requestId: requestId
+                    }),
                     signal: controller.signal
                 });
                 if (!response.ok) {
-                    // 前置失败（会话不存在、参数非法等）仍是 JSON 响应体，这里把它读出来显示，
-                    // 而不是统一报「请求失败」——这类错误和生成中断的语义完全不同。
+                    // 前置失败（会话不存在、参数非法、会话占用、锁不可用）仍是 JSON 响应体，
+                    // 这里把它读出来显示，而不是统一报「请求失败」——这类错误和生成中断的语义完全不同。
                     const errorBody = await response.json().catch(function () { return null; });
                     const reason = errorBody && errorBody.message
                         ? errorBody.message
                         : "请求失败（HTTP " + response.status + "）";
+                    // 409 属于「正常的状态冲突」，提示用户稍后再试即可，不应显示成红色错误；
+                    // 503 是临时故障，同样给出可重试的提示。其余状态按错误处理。
+                    if (response.status === 409 || response.status === 503) {
+                        throw { retryable: true, message: reason };
+                    }
                     throw new Error(reason);
                 }
                 if (!response.body) {
@@ -511,7 +541,11 @@
                             // 用服务端的完整回答做最终对齐，消除分片累积可能出现的偏差。
                             $reply.removeClass("pending").text(data.answer || "模型返回了空回答。");
                         } else if (sse.event === "error") {
-                            $reply.removeClass("pending").addClass("error").text(data.message || "生成失败");
+                            // error 事件带 retryable 标记：乐观锁冲突（true）可以原样重试，
+                            // 模型故障（false）重试也可能失败。两者都用错误样式，但文案区分开。
+                            const retryHint = data.retryable ? "（可重试）" : "";
+                            $reply.removeClass("pending").addClass("error")
+                                  .text((data.message || "生成失败") + retryHint);
                         }
                     });
                 }
@@ -524,8 +558,14 @@
                     // 主动中断（新建或切换会话）时不清空已显示的内容，交给 resetConversation 处理。
                     return;
                 }
-                $reply.removeClass("pending").addClass("error")
-                      .text(error.message || "请求失败，请检查模型配置和服务日志。");
+                // 409/503 走 retryable 分支：这是「正常的状态冲突」或「临时故障」，
+                // 不是本轮生成出错，用提示样式而不是错误样式，避免让用户以为模型坏了。
+                if (error && error.retryable) {
+                    $reply.removeClass("pending").text(error.message);
+                } else {
+                    $reply.removeClass("pending").addClass("error")
+                          .text(error.message || "请求失败，请检查模型配置和服务日志。");
+                }
             } finally {
                 if (activeStream === controller) activeStream = null;
                 setBusy(false);
