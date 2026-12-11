@@ -11,7 +11,7 @@ import org.springframework.context.annotation.Configuration;
 @Configuration
 public class AgentConfiguration {
 
-    /** 创建可复用的非流式 OpenAI 兼容模型客户端。 */
+    /** 创建可复用的流式 OpenAI 兼容模型客户端。 */
     @Bean
     OpenAIChatModel chatModel(AgentProperties properties) {
         return OpenAIChatModel.builder()
@@ -21,10 +21,10 @@ public class AgentConfiguration {
                 .baseUrl(properties.baseUrl())
                 // 服务商识别的模型 ID；决定本次请求具体使用哪个模型。
                 .modelName(properties.model())
-                // 关闭流式输出：模型生成完整回答后才返回一个结果。
-                // 因此当前 HTTP 接口会等模型生成结束，再一次性把回答返回给前端；
-                // 若设为 true，模型会分片返回，还需要把 Controller 改造成 SSE 等流式接口。
-                .stream(false)
+                // 开启流式输出：模型边生成边返回分片，AgentScope 再把分片转成事件流，
+                // 由 ConversationServiceImpl 翻译成 SSE 的 delta 事件推给前端。
+                // 全工程只有流式一条问答链路，不需要再保留非流式模型 Bean。
+                .stream(true)
                 // GenerateOptions 是“本次模型生成请求”的参数集合，用来控制模型如何生成回答，
                 // 例如最大输出 token 数、温度等采样参数。这里用 builder 逐项设置；当前只显式
                 // 设置最大输出 token 数，未设置的选项由 AgentScope / 模型服务使用各自默认值。

@@ -63,6 +63,30 @@ public class TurnRepository extends BaseRepository<Turn> {
                 .set(Turn::getUpdatedAt, now)) == 1;
     }
 
+    /**
+     * 仅将仍在处理的轮次置为中断，用于客户端主动断开流式连接的场景。
+     *
+     * <p>与 {@link #fail} 分开是因为语义不同：中断是客户端行为（用户关页面、切会话），
+     * 不是系统故障，错误原因不应展示成「模型调用失败」。同样带 {@code status = RUNNING}
+     * 条件，避免把已经落 SUCCEEDED 的终态改回中断。
+     *
+     * @param sessionId 所属会话标识
+     * @param turnId    轮次标识
+     * @param reason    对用户脱敏后的中断原因
+     * @return 是否恰好更新了一行
+     */
+    public boolean interrupt(String sessionId, String turnId, String reason) {
+        LocalDateTime now = LocalDateTime.now();
+        return turnMapper.update(null, new LambdaUpdateWrapper<Turn>()
+                .eq(Turn::getSessionId, sessionId)
+                .eq(Turn::getTurnId, turnId)
+                .eq(Turn::getStatus, "RUNNING")
+                .set(Turn::getStatus, "INTERRUPTED")
+                .set(Turn::getErrorReason, reason)
+                .set(Turn::getFinishedAt, now)
+                .set(Turn::getUpdatedAt, now)) == 1;
+    }
+
     /** 查询最近完成的轮次，供 Redis 状态过期后恢复 Agent 上下文。 */
     public List<Turn> findRecentSucceeded(String sessionId, int limit) {
         return turnMapper.selectList(new LambdaQueryWrapper<Turn>()
