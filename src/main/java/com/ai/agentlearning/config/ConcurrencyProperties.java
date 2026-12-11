@@ -10,6 +10,10 @@ public record ConcurrencyProperties(
         Duration sessionLockTtl,
         /** 单次会话锁的最长持有时长；看门狗续期累计超过该值后不再续期，避免死锁式续期。 */
         Duration sessionLockMaxHold,
+        /** 模型本轮生成的总时限；持续收到分片也不会重新计时。 */
+        Duration generationTimeout,
+        /** SSE 空闲期间发送注释帧的间隔，用于维持连接并发现客户端已断开。 */
+        Duration heartbeatInterval,
         /** 轮次处于 RUNNING 超过该时长即视为孤儿，由回收任务置为 INTERRUPTED。 */
         Duration orphanTurnTimeout,
         /** 孤儿回收任务的执行间隔。 */
@@ -22,6 +26,15 @@ public record ConcurrencyProperties(
         }
         if (sessionLockMaxHold == null || sessionLockMaxHold.isZero() || sessionLockMaxHold.isNegative()) {
             throw new IllegalArgumentException("agent.concurrency.session-lock-max-hold must be positive");
+        }
+        // 为落库、裁剪和释放锁留出余量，不能把模型调用时限设到租约上限之后。
+        if (generationTimeout == null || generationTimeout.isZero() || generationTimeout.isNegative()
+                || generationTimeout.compareTo(sessionLockMaxHold) >= 0) {
+            throw new IllegalArgumentException(
+                    "agent.concurrency.generation-timeout must be positive and shorter than session-lock-max-hold");
+        }
+        if (heartbeatInterval == null || heartbeatInterval.isZero() || heartbeatInterval.isNegative()) {
+            throw new IllegalArgumentException("agent.concurrency.heartbeat-interval must be positive");
         }
         if (orphanTurnTimeout == null || orphanTurnTimeout.isZero() || orphanTurnTimeout.isNegative()) {
             throw new IllegalArgumentException("agent.concurrency.orphan-turn-timeout must be positive");

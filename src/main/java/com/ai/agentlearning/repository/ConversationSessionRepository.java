@@ -40,12 +40,44 @@ public class ConversationSessionRepository extends BaseRepository<ConversationSe
                 .last("LIMIT " + limit));
     }
 
-    /** 更新会话最近活跃时间。 */
-    public boolean touch(String userId, String sessionId) {
+    /**
+     * 在创建 RUNNING 轮次的同一事务中登记执行者；较旧的执行者不再有权提交。
+     *
+     * <p>登记后本会话的 {@code active_turn_id} 指向本轮，后续 {@link #finishTurn} 会校验
+     * 同一个值。新轮次接管时这里会直接覆盖旧值，旧轮次即使晚收到模型结果，
+     * 也会因为条件不匹配而无法提交——这是 Redis 租约之外的第二道独立栅栏，
+     * 两者互不依赖：租约过期后 Redis 不再可信，但数据库仍然能拦住旧轮次。
+     *
+     * @param userId    用户标识
+     * @param sessionId 会话标识
+     * @param turnId    本轮轮次标识
+     * @return 是否恰好更新了一行
+     */
+    public boolean claimTurn(String userId, String sessionId, String turnId) {
+        return sessionMapper.update(null, new LambdaUpdateWrapper<ConversationSession>()
+                .eq(ConversationSession::getUserId, userId)
+                .eq(ConversationSession::getSessionId, sessionId)
+                .set(ConversationSession::getActiveTurnId, turnId)) == 1;
+    }
+
+    /**
+     * 条件更新会话活跃时间并注销执行者；提交轮次与此更新必须在同一事务内。
+     *
+     * <p>{@code active_turn_id} 条件是轮次栅栏的核心：只有仍被会话认可的执行者才能更新，
+     * 影响 0 行说明本轮已被新轮次接管或会话已删除，调用方必须放弃提交。
+     *
+     * @param userId    用户标识
+     * @param sessionId 会话标识
+     * @param turnId    本轮轮次标识
+     * @return 是否恰好更新了一行
+     */
+    public boolean finishTurn(String userId, String sessionId, String turnId) {
         LocalDateTime now = LocalDateTime.now();
         return sessionMapper.update(null, new LambdaUpdateWrapper<ConversationSession>()
                 .eq(ConversationSession::getUserId, userId)
                 .eq(ConversationSession::getSessionId, sessionId)
+                .eq(ConversationSession::getActiveTurnId, turnId)
+                .set(ConversationSession::getActiveTurnId, null)
                 .set(ConversationSession::getUpdatedAt, now)) == 1;
     }
 

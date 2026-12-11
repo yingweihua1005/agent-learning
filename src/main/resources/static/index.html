@@ -267,6 +267,9 @@
         let historyCursor = null;
         // 当前正在进行的流式请求；切换或新建会话时用它中断，避免旧流继续往已清空的历史里写内容。
         let activeStream = null;
+        // 保存当前窗口尚未确认结果的一次提问。首帧丢失时 sessionId 仍为空，
+        // 此时沿用同一个 requestId 也能让服务端找回第一次创建的会话。
+        let pendingQuestion = null;
 
         /**
          * 生成一次提问的幂等键。浏览器原生 randomUUID 在非 HTTPS 上下文里不可用，
@@ -292,7 +295,8 @@
          */
         function parseSseChunks(chunk, buffer, decoder) {
             const text = buffer + decoder.decode(chunk, { stream: true });
-            const parts = text.split("\n\n");
+            // 兼容 CRLF：部分网关或代理会改写换行符。
+            const parts = text.split(/\r?\n\r?\n/);
             // 最后一段可能只是半个帧，留在 buffer 里等下一个 chunk。
             return { events: parts.slice(0, -1), buffer: parts[parts.length - 1] };
         }
@@ -304,7 +308,7 @@
         function parseSseEvent(frame) {
             let event = "message";
             const dataLines = [];
-            frame.split("\n").forEach(function (line) {
+            frame.split(/\r?\n/).forEach(function (line) {
                 if (line.startsWith("event:")) {
                     event = line.slice(6).trim();
                 } else if (line.startsWith("data:")) {
@@ -331,6 +335,7 @@
                 activeStream = null;
             }
             currentSessionId = null;
+            pendingQuestion = null;
             historyCursor = null;
             sessionStorage.removeItem("agent-learning.sessionId");
             $sessionId.text("尚未创建会话");
@@ -375,6 +380,8 @@
                 activeStream = null;
             }
             currentSessionId = sessionId;
+            pendingQuestion = null;
+            setBusy(false);
             historyCursor = null;
             sessionStorage.setItem("agent-learning.sessionId", currentSessionId);
             $sessionId.text("会话 " + currentSessionId.slice(0, 8));
@@ -465,6 +472,7 @@
 
         $form.on("submit", async function (event) {
             event.preventDefault();
+            if (activeStream) return;
             const question = $.trim($question.val());
             if (!question) {
                 $question.trigger("focus");
@@ -473,8 +481,17 @@
 
             setBusy(true);
             $history.find(".empty-state").remove();
-            addMessage("user", "你", question);
-            const $reply = addMessage("assistant", "Agent", "正在生成…", "pending");
+            // 只复用当前窗口同一条未确认提问的请求键及气泡；用户改题后生成新的请求键。
+            if (!pendingQuestion || pendingQuestion.question !== question) {
+                addMessage("user", "你", question);
+                pendingQuestion = {
+                    question: question,
+                    requestId: newRequestId(),
+                    reply: addMessage("assistant", "Agent", "正在生成…", "pending")
+                };
+            }
+            const attempt = pendingQuestion;
+            const $reply = attempt.reply.removeClass("error").addClass("pending").text("正在生成…");
             $question.val("");
 
             // fetch + ReadableStream：原生 EventSource 只支持 GET，这里是 POST，所以手动读 SSE 流。
@@ -482,10 +499,8 @@
             activeStream = controller;
             let buffer = "";
             let answer = "";
+            let terminal = false;
             const decoder = new TextDecoder("utf-8");
-            // 每次提交生成一个新的幂等键。浏览器自动重试不会复用它（fetch 不自动重试 POST），
-            // 但用户手动重发同一问题、或脚本调用本函数重试时会带上同一个值。
-            const requestId = newRequestId();
 
             try {
                 const response = await fetch("/api/ask", {
@@ -494,7 +509,7 @@
                     body: JSON.stringify({
                         sessionId: currentSessionId,
                         question: question,
-                        requestId: requestId
+                        requestId: attempt.requestId
                     }),
                     signal: controller.signal
                 });
@@ -505,12 +520,10 @@
                     const reason = errorBody && errorBody.message
                         ? errorBody.message
                         : "请求失败（HTTP " + response.status + "）";
-                    // 409 属于「正常的状态冲突」，提示用户稍后再试即可，不应显示成红色错误；
-                    // 503 是临时故障，同样给出可重试的提示。其余状态按错误处理。
-                    if (response.status === 409 || response.status === 503) {
-                        throw { retryable: true, message: reason };
-                    }
-                    throw new Error(reason);
+                    // 忙碌、服务不可用及上游故障可用原键重试；同键不同内容的 409 明确不可重试。
+                    const retryable = (!errorBody || errorBody.retryable !== false)
+                        && (response.status === 409 || response.status >= 500);
+                    throw Object.assign(new Error(reason), { retryable: retryable });
                 }
                 if (!response.body) {
                     throw new Error("响应不支持流式读取");
@@ -520,6 +533,7 @@
                 while (true) {
                     const chunk = await reader.read();
                     if (chunk.done) break;
+                    if (activeStream !== controller) return;
                     const parsed = parseSseChunks(chunk.value, buffer, decoder);
                     buffer = parsed.buffer;
                     parsed.events.forEach(function (frame) {
@@ -538,39 +552,48 @@
                             answer += data.text;
                             $reply.text(answer);
                         } else if (sse.event === "done") {
-                            // 用服务端的完整回答做最终对齐，消除分片累积可能出现的偏差。
-                            $reply.removeClass("pending").text(data.answer || "模型返回了空回答。");
+                            // 回放可能只有 done，没有 delta；以正式终态和完整回答为准。
+                            terminal = true;
+                            pendingQuestion = null;
+                            $reply.removeClass("pending").text(data.answer);
                         } else if (sse.event === "error") {
-                            // error 事件带 retryable 标记：乐观锁冲突（true）可以原样重试，
-                            // 模型故障（false）重试也可能失败。两者都用错误样式，但文案区分开。
+                            terminal = true;
+                            if (data.retryable) {
+                                // 可重试：保留请求键并把原问题放回输入框，再次发送仍用原键。
+                                $question.val(attempt.question);
+                            } else {
+                                pendingQuestion = null;
+                            }
                             const retryHint = data.retryable ? "（可重试）" : "";
                             $reply.removeClass("pending").addClass("error")
                                   .text((data.message || "生成失败") + retryHint);
                         }
                     });
                 }
-                // 流正常结束但一次文本都没收到：给出提示，而不是留一个空白气泡。
-                if (!answer && !$reply.hasClass("error") && !$reply.hasClass("pending")) {
-                    $reply.text("模型返回了空回答。");
+                // 收到部分正文也不代表提交成功。没有正式终态时保留请求键，以便安全重试。
+                if (!terminal) {
+                    throw new Error("连接提前结束，可重新发送确认本轮结果。");
                 }
             } catch (error) {
-                if (error.name === "AbortError") {
-                    // 主动中断（新建或切换会话）时不清空已显示的内容，交给 resetConversation 处理。
+                if (activeStream !== controller || terminal || error.name === "AbortError") {
                     return;
                 }
-                // 409/503 走 retryable 分支：这是「正常的状态冲突」或「临时故障」，
-                // 不是本轮生成出错，用提示样式而不是错误样式，避免让用户以为模型坏了。
-                if (error && error.retryable) {
-                    $reply.removeClass("pending").text(error.message);
+                if (error.retryable !== false) {
+                    // 网络断开时服务器可能已经提交结果。恢复原问题，用户再次发送时仍使用原键。
+                    $question.val(attempt.question);
                 } else {
-                    $reply.removeClass("pending").addClass("error")
-                          .text(error.message || "请求失败，请检查模型配置和服务日志。");
+                    pendingQuestion = null;
                 }
+                $reply.removeClass("pending").addClass("error")
+                      .text(error.message || "请求失败，请稍后重试。");
             } finally {
-                if (activeStream === controller) activeStream = null;
-                setBusy(false);
-                $question.trigger("focus");
-                loadSessions();
+                // 切换会话后，旧流不能再修改新窗口的输入控件或忙碌状态。
+                if (activeStream === controller) {
+                    activeStream = null;
+                    setBusy(false);
+                    $question.trigger("focus");
+                    loadSessions();
+                }
             }
         });
 

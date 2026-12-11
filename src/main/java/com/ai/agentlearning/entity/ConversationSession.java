@@ -21,6 +21,9 @@ public class ConversationSession {
     /** 首条提问生成的会话标题。 */
     private String title;
 
+    /** 当前允许提交最终回答的轮次；由轮次创建事务设置，成功提交时清除。 */
+    private String activeTurnId;
+
     /** 会话创建时间。 */
     private LocalDateTime createdAt;
 

@@ -2,6 +2,7 @@ package com.ai.agentlearning.concurrency;
 
 import com.ai.agentlearning.config.ConcurrencyProperties;
 import com.ai.agentlearning.exception.LockUnavailableException;
+import com.ai.agentlearning.exception.SessionBusyException;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
 import jakarta.annotation.PostConstruct;
@@ -17,6 +18,7 @@ import java.util.concurrent.TimeUnit;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
+import reactor.core.publisher.Sinks;
 import redis.clients.jedis.JedisPooled;
 import redis.clients.jedis.exceptions.JedisException;
 import redis.clients.jedis.params.SetParams;
@@ -65,6 +67,24 @@ public class RedisLockService {
 
     /** 续期周期相对租约时长的比例：取 1/3，保证两次续期之间至少还有一次容错机会。 */
     private static final int RENEW_INTERVAL_DIVISOR = 3;
+
+    /**
+     * 同一条 Redis 命令内校验租约并标记本轮状态尚未提交。
+     * 返回 -1 表示失去租约，0 表示上轮状态干净，1 表示应从 MySQL 恢复。
+     */
+    private static final String BEGIN_STATE_WRITE = """
+            if redis.call('GET', KEYS[1]) ~= ARGV[1] then return -1 end
+            local dirty = redis.call('EXISTS', KEYS[2])
+            redis.call('SET', KEYS[2], ARGV[1], 'PX', ARGV[2])
+            return dirty
+            """;
+
+    /** 仅当前租约及其标记都匹配时清除标记，避免上一轮收尾误改新轮次的标记。 */
+    private static final String FINISH_STATE_WRITE = """
+            if redis.call('GET', KEYS[1]) ~= ARGV[1] then return 0 end
+            if redis.call('GET', KEYS[2]) ~= ARGV[1] then return 0 end
+            return redis.call('DEL', KEYS[2])
+            """;
     /** 续期最小间隔；避免配置了极短租约时把 Redis 打爆。 */
     private static final long MIN_RENEW_INTERVAL_MILLIS = 1000L;
 
@@ -159,8 +179,15 @@ public class RedisLockService {
             return null;
         }
         acquiredCounter.increment();
-        LockRenewal renewal = startRenewal(key, token, description, ttl, maxHold);
-        return new SessionLock(this, key, token, description, renewal);
+        Sinks.Empty<Void> lost = Sinks.empty();
+        try {
+            LockRenewal renewal = startRenewal(key, token, description, ttl, maxHold, lost);
+            return new SessionLock(this, key, token, description, renewal, lost);
+        } catch (RuntimeException exception) {
+            // SET 已成功，但续期任务未能注册。立即按令牌释放，避免无故阻塞下一轮。
+            releaseKey(key, token, description);
+            throw exception;
+        }
     }
 
     /**
@@ -171,16 +198,20 @@ public class RedisLockService {
      * @param description 可读描述
      * @param ttl         租约时长
      * @param maxHold     最长持有时长
+     * @param lost        通知正在生成的轮次停止处理的信号
      * @return 续期任务；无需续期时返回 null
      */
     private LockRenewal startRenewal(String key, String token, String description,
-            Duration ttl, Duration maxHold) {
+            Duration ttl, Duration maxHold, Sinks.Empty<Void> lost) {
         // 租约不短于最长持有时长时无需续期：续期只会让锁活得更久，没有意义。
         if (maxHold.compareTo(ttl) <= 0) {
             return null;
         }
         LockRenewal renewal = new LockRenewal(jedis, key, token, description, ttl, maxHold,
-                renewalLostCounter::increment);
+                () -> {
+                    renewalLostCounter.increment();
+                    lost.tryEmitEmpty();
+                });
         long intervalMillis = Math.max(MIN_RENEW_INTERVAL_MILLIS, ttl.toMillis() / RENEW_INTERVAL_DIVISOR);
         ScheduledFuture<?> future = renewalExecutor.scheduleAtFixedRate(
                 renewal, intervalMillis, intervalMillis, TimeUnit.MILLISECONDS);
@@ -210,6 +241,64 @@ public class RedisLockService {
             // 释放失败只能等租约自然过期；不能因此让业务请求失败。
             LOGGER.warn("释放会话锁失败，将等待租约过期，key={}, description={}", key, description, exception);
         }
+    }
+
+    /**
+     * 读取 Redis 中实际持有者；续期通知尚未到达时，此检查仍可拦住已经过期的请求。
+     *
+     * <p>续期失败的通知是异步的，可能在租约过期之后才送达。提交结果前直接查一次 Redis，
+     * 可以在最关键的位置拦住「用别人的锁提交」。
+     *
+     * @param lock 持有凭证
+     * @return Redis 中记录的持有者仍是本凭证时返回 true
+     * @throws LockUnavailableException Redis 不可用，无法确认租约
+     */
+    boolean isOwner(SessionLock lock) {
+        try {
+            return lock.token().equals(jedis.get(lock.key()));
+        } catch (JedisException exception) {
+            throw new LockUnavailableException("无法确认会话租约", exception);
+        }
+    }
+
+    /**
+     * 标记短期记忆正在更新，并返回上一轮是否留下未提交状态。
+     *
+     * <p>标记与租约校验放在同一条 Lua 脚本里：租约已丢就整体拒绝，避免在不属于本轮的
+     * 状态下继续写缓存。标记存在表示上一轮没有确认提交成功（进程崩溃、提交失败、
+     * 客户端断开），此时即使 Redis 命中也不能沿用，必须从 MySQL 的已完成轮次重建。
+     *
+     * @param lock     持有凭证
+     * @param dirtyKey 待提交标记的 Redis 键名
+     * @param ttl      标记的存活时长
+     * @return 上一轮留下未提交标记时返回 true
+     * @throws SessionBusyException   本轮已失去会话租约
+     * @throws LockUnavailableException Redis 不可用
+     */
+    boolean beginStateWrite(SessionLock lock, String dirtyKey, Duration ttl) {
+        Number result;
+        try {
+            result = (Number) jedis.eval(BEGIN_STATE_WRITE, List.of(lock.key(), dirtyKey),
+                    List.of(lock.token(), Long.toString(ttl.toMillis())));
+        } catch (JedisException exception) {
+            throw new LockUnavailableException("无法标记短期记忆的提交状态", exception);
+        }
+        if (result.longValue() < 0) {
+            throw new SessionBusyException("本轮已失去会话锁，请重试");
+        }
+        return result.longValue() == 1;
+    }
+
+    /**
+     * MySQL 提交并且缓存裁剪成功后，尝试把短期记忆标记为可复用。
+     *
+     * <p>脚本同时校验租约和标记都属于本轮：上一轮的收尾如果晚到，不能误改新轮次的标记。
+     *
+     * @param lock     持有凭证
+     * @param dirtyKey 待提交标记的 Redis 键名
+     */
+    void finishStateWrite(SessionLock lock, String dirtyKey) {
+        jedis.eval(FINISH_STATE_WRITE, List.of(lock.key(), dirtyKey), List.of(lock.token()));
     }
 
     /** 应用关闭前停止续期调度器，避免残留线程。 */

@@ -57,11 +57,15 @@ public class QuestionController {
 
 
          */
+        // 唯一例外是 heartbeat：它是业务层的内部标记，不能作为业务事件下发，
+        // 这里改写成 SSE 协议注释帧（以冒号开头），前端 EventSource 会自动忽略。
         return conversationService.askStream(request)
-                .map(chunk -> ServerSentEvent.<Map<String, Object>>builder()
-                        .event(chunk.event())
-                        .data(chunk.data())
-                        .build());
+                .map(chunk -> "heartbeat".equals(chunk.event())
+                        ? ServerSentEvent.<Map<String, Object>>builder().comment("keep-alive").build()
+                        : ServerSentEvent.<Map<String, Object>>builder()
+                                .event(chunk.event())
+                                .data(chunk.data())
+                                .build());
     }
 
     /** 返回当前用户最近的会话摘要。 */

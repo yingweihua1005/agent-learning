@@ -12,6 +12,7 @@ import io.agentscope.core.state.ConcurrentSessionModificationException;
 import io.agentscope.core.state.VersionedState;
 import jakarta.annotation.Resource;
 import java.util.List;
+import java.util.function.Supplier;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Flux;
 
@@ -62,26 +63,31 @@ public class AgentRuntime {
     }
 
     /**
-     * Redis 中没有短期状态时，使用数据库读取的完整轮次恢复 AgentState。
+     * 缓存缺失或上轮未完整提交时，使用 MySQL 已完成轮次重建 AgentState。
      *
      * <p>本方法在会话锁内调用，正常路径下不会与别的写入者并发。但仍然用
      * {@code saveIfVersion} 而不是无条件 {@code save}：锁租约过期或 Redis 抖动时，
      * 另一个 Pod 可能刚好已经写入了状态，此时无条件写会把它覆盖掉。
      * 改成 CAS 后这种重叠会被拒绝并上抛，交给上层按冲突处理。
      *
-     * @param userId    用户标识，用于隔离 AgentState 命名空间
-     * @param sessionId 会话标识
-     * @param messages  从数据库读取的最近已完成轮次，按时间正序
+     * @param userId      用户标识，用于隔离 AgentState 命名空间
+     * @param sessionId   会话标识
+     * @param rebuild     上一轮留下待提交标记时为 true，即使 Redis 命中也不能沿用半轮状态
+     * @param loadHistory 仅在 Redis 未命中或需要重建时调用，按时间正序返回最近已完成轮次的消息
      * @throws ConcurrentSessionModificationException 恢复期间状态被其他写入者改动
      */
-    public void restoreStateIfMissing(String userId, String sessionId, List<AgentContextMessage> messages) {
+    public void restoreState(String userId, String sessionId, boolean rebuild,
+            Supplier<List<AgentContextMessage>> loadHistory) {
         VersionedState<AgentState> cached = agentStateStore.getVersioned(
                 userId, sessionId, AGENT_STATE_NAME, AgentState.class);
-        if (cached.isPresent()) {
+        if (cached.isPresent() && !rebuild) {
+            // 单例 Agent 的进程内快照可能比 Redis 旧，例如上一轮由其他实例完成。
+            agent.clearStateCache(userId, sessionId);
             return;
         }
 
-        List<Msg> context = messages.stream().map(this::toAgentMessage).toList();
+        // 正常命中不查 MySQL。上轮失败、取消或进程崩溃时，才按持久化的完整轮次重建。
+        List<Msg> context = loadHistory.get().stream().map(this::toAgentMessage).toList();
         AgentState restoredState = AgentState.builder()
                 .userId(userId)
                 .sessionId(sessionId)

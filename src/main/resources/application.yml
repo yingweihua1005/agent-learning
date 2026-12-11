@@ -38,6 +38,10 @@ agent:
     session-lock-ttl: ${AGENT_SESSION_LOCK_TTL:15s}
     # 会话锁最长持有时长。到点后停止续期让锁自然过期，避免业务卡死时无限续期把会话锁死。
     session-lock-max-hold: ${AGENT_SESSION_LOCK_MAX_HOLD:5m}
+    # 模型生成总时限；即使模型持续回分片也不会延长，必须短于会话锁最长持有时间。
+    generation-timeout: ${AGENT_GENERATION_TIMEOUT:2m}
+    # 模型首字慢或长时间没有分片时发送 SSE 注释帧；应短于网关的连接空闲超时。
+    heartbeat-interval: ${AGENT_SSE_HEARTBEAT_INTERVAL:15s}
     # 轮次 RUNNING 超过该时长视为孤儿；必须 >= 1.5 倍最长持有时长，由启动校验强制。
     orphan-turn-timeout: ${AGENT_ORPHAN_TURN_TIMEOUT:10m}
     orphan-sweep-interval: ${AGENT_ORPHAN_SWEEP_INTERVAL:1m}

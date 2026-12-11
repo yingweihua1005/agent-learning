@@ -1,5 +1,6 @@
 package com.ai.agentlearning.repository;
 
+import com.ai.agentlearning.entity.QuestionBinding;
 import com.ai.agentlearning.entity.Turn;
 import com.ai.agentlearning.mapper.TurnMapper;
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
@@ -22,6 +23,24 @@ public class TurnRepository extends BaseRepository<Turn> {
     @Override
     protected BaseMapper<Turn> mapper() {
         return turnMapper;
+    }
+
+    /**
+     * 首次占用请求键并读取生效的绑定；调用方应在同一事务内完成会话创建。
+     *
+     * <p>写入用「无操作更新」保证并发下先到者胜出，随后用 {@code FOR UPDATE} 锁定读回
+     * 真正生效的那一行。因此调用方拿到的一定是「所有实例都认可」的那份绑定，
+     * 不会出现本实例以为自己绑定成功、实际被别的实例覆盖的情况。
+     *
+     * @param userId       用户标识
+     * @param requestId    客户端请求键
+     * @param sessionId    候选会话标识
+     * @param questionHash 原始提问的 SHA-256 十六进制摘要
+     * @return 当前生效的绑定
+     */
+    public QuestionBinding bindRequest(String userId, String requestId, String sessionId, String questionHash) {
+        turnMapper.bindRequest(userId, requestId, sessionId, questionHash);
+        return turnMapper.findRequestBinding(userId, requestId);
     }
 
     /**

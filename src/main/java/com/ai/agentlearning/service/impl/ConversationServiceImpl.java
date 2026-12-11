@@ -4,6 +4,7 @@ import com.ai.agentlearning.agent.AgentContextMessage;
 import com.ai.agentlearning.agent.AgentRuntime;
 import com.ai.agentlearning.concurrency.RedisLockService;
 import com.ai.agentlearning.concurrency.SessionLock;
+import com.ai.agentlearning.config.ConcurrencyProperties;
 import com.ai.agentlearning.config.MemoryProperties;
 import com.ai.agentlearning.dto.ConversationMessage;
 import com.ai.agentlearning.dto.ConversationSessionSummary;
@@ -13,6 +14,8 @@ import com.ai.agentlearning.dto.SessionHistoryResponse;
 import com.ai.agentlearning.dto.StreamChunk;
 import com.ai.agentlearning.entity.Turn;
 import com.ai.agentlearning.exception.ConversationNotFoundException;
+import com.ai.agentlearning.exception.LockUnavailableException;
+import com.ai.agentlearning.exception.RequestConflictException;
 import com.ai.agentlearning.exception.SessionBusyException;
 import com.ai.agentlearning.repository.ConversationSessionRepository;
 import com.ai.agentlearning.repository.TurnRepository;
@@ -24,6 +27,7 @@ import io.agentscope.core.event.TextBlockDeltaEvent;
 import io.agentscope.core.message.Msg;
 import io.agentscope.core.state.ConcurrentSessionModificationException;
 import jakarta.annotation.Resource;
+import java.time.Duration;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.util.ArrayList;
@@ -31,41 +35,49 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
 import reactor.core.publisher.SynchronousSink;
+import reactor.core.scheduler.Schedulers;
 
 /**
  * 编排会话、turn 持久化和 AgentScope 流式调用的对话业务实现。
  *
  * <p>一轮流式问答的生命周期被刻意切成两段：
  * <ol>
- *   <li><b>同步前置</b>（{@link #askStream} 返回前）：确定 sessionId、抢会话锁、幂等检查、
- *       建会话、落 RUNNING 轮次、恢复 Redis 短期状态。这些步骤失败时响应头尚未发出，
+ *   <li><b>同步前置</b>（{@link #askStream} 返回前）：绑定请求键、抢会话锁、幂等检查、
+ *       建轮次、标记缓存待提交、恢复 Redis 短期状态。这些步骤失败时响应头尚未发出，
  *       Spring 仍能返回 404/400/409/503，客户端拿得到真实的 HTTP 语义。</li>
  *   <li><b>流内收口</b>（事件流被订阅后）：模型生成、落 SUCCEEDED、压缩历史、释放会话锁。
  *       这一段的失败只能通过 {@code error} 事件告知，因为响应头已经是 200。</li>
  * </ol>
- * 把收尾放在 {@code AgentResultEvent} 上是有依据的：AgentScope 在
- * {@code lambda$doCall$24} 里是 {@code saveStateToSession(...).thenReturn(msg)}，
- * 即 AgentState 写回 Redis 之后才发出该事件，所以此刻压缩历史读到的是最新状态。
  *
- * <p><b>并发保护分三层</b>，各自解决不同问题，不能互相替代：
+ * <p><b>并发保护分四层</b>，各自解决不同问题，不能互相替代：
  * <ol>
  *   <li>会话级 Redis 分布式锁（{@link RedisLockService}）——事前防御，让同一 session 的
  *       请求在正常路径上就不重叠，跨 Pod 有效；拿不到锁立即 409，不排队。</li>
- *   <li>{@code requestId} 幂等键 + 数据库唯一索引——重试同一请求不会产生重复轮次，
- *       已成功的重试直接返回原回答。</li>
+ *   <li>{@code requestId} 请求键绑定 + 数据库唯一索引——重试同一请求不会产生重复轮次，
+ *       已成功的重试直接返回原回答；同键换问题或换会话明确拒绝。</li>
+ *   <li>{@code active_turn_id} 轮次栅栏——新轮次接管后，旧轮次即使晚收到模型结果也不能提交。
+ *       这是独立于 Redis 的第二道栅栏：租约过期后 Redis 不再可信，数据库仍能拦住旧轮次。</li>
  *   <li>AgentScope 乐观锁（{@code ConflictPolicy.FAIL}）——最后兜底，只在锁租约过期或
  *       Redis 抖动导致两个请求短暂重叠时才会触发，冲突即 409。</li>
  * </ol>
  *
- * <p><b>事务边界不在本类</b>：需要多表原子性的两个写操作（建会话+插轮次、置完成+更新活跃时间）
- * 放在 {@link TurnTransactionService} 的实现类里用 {@code @Transactional} 声明。本类注入该接口
- * 并通过代理调用，而不是自己开事务——同类内部调用绕过 AOP 代理，注解会静默失效。
+ * <p><b>短期记忆的提交标记</b>：本轮开始写缓存前先在 Redis 打一个「待提交」标记，
+ * 只有 MySQL 提交和缓存裁剪都成功才清除。标记仍在说明上一轮没有确认提交成功
+ * （进程崩溃、提交失败、客户端断开），下一轮即使 Redis 命中也必须从 MySQL 已完成轮次重建，
+ * 避免把半轮脏上下文带给模型。
+ *
+ * <p><b>事务边界不在本类</b>：需要多表原子性的写操作放在 {@link TurnTransactionService}
+ * 的实现类里用 {@code @Transactional} 声明。本类注入该接口并通过代理调用，
+ * 而不是自己开事务——同类内部调用绕过 AOP 代理，注解会静默失效。
  */
 @Service
 public class ConversationServiceImpl implements ConversationService {
@@ -80,6 +92,8 @@ public class ConversationServiceImpl implements ConversationService {
     private static final int MAX_TURN_PAGE_SIZE = 100;
     /** 会话锁键名前缀；与状态存储前缀分开，便于分别设置 TTL 与观测。 */
     private static final String SESSION_LOCK_PREFIX = "agent-learning:lock:session:";
+    /** 短期记忆待提交标记键名前缀；每个会话只留一个标记。 */
+    private static final String STATE_DIRTY_PREFIX = "agent-learning:state-dirty:";
 
     /** 执行 Agent 调用及短期状态恢复、裁剪和删除。 */
     @Resource
@@ -93,6 +107,9 @@ public class ConversationServiceImpl implements ConversationService {
     /** 短期记忆上下文消息数量配置。 */
     @Resource
     private MemoryProperties memoryProperties;
+    /** 生成时限、心跳间隔与锁租约配置。 */
+    @Resource
+    private ConcurrencyProperties concurrencyProperties;
     /** 会话级分布式锁服务。 */
     @Resource
     private RedisLockService lockService;
@@ -107,6 +124,9 @@ public class ConversationServiceImpl implements ConversationService {
      * 真正生成发生在 Spring MVC 订阅它的那一刻。这样做是为了让「会话不存在」「建轮次失败」
      * 「锁被占用」这类错误仍能以 HTTP 状态码返回，而不是混进已经发出 200 响应头的 SSE 流。
      *
+     * <p>请求键绑定在抢锁<b>之前</b>完成：首帧丢失时客户端没有 sessionId，
+     * 但凭同一个 requestId 仍能找回第一次创建的会话。
+     *
      * <p>会话锁在同步前置阶段获取，在事件流终止时释放。锁的<b>持有期覆盖整轮</b>，
      * 包括流内的模型调用、落库和压缩——因为这些步骤都会读写同一份 AgentState。
      *
@@ -115,13 +135,12 @@ public class ConversationServiceImpl implements ConversationService {
      */
     @Override
     public Flux<StreamChunk> askStream(QuestionRequest request) {
-        String sessionId = normalizeSessionId(request.sessionId());
-        boolean newSession = sessionId == null;
-        if (newSession) {
-            sessionId = UUID.randomUUID().toString();
-        }
-        // turnId 由服务端生成、每轮唯一；它是 turn 表唯一键的一部分，不是幂等键，
-        // 因此客户端重试同一提问会得到新的 turnId 并新增一行（幂等键见 requestId）。
+        // 绑定请求键并找回或创建会话。绑定先于抢锁：即使本轮因锁忙被拒绝，
+        // 重试时也能凭同一个 requestId 找回同一个会话。
+        String sessionId = turnTransactionService.resolveSession(
+                FIXED_USER_ID, normalizeSessionId(request.sessionId()), request.requestId(), request.question());
+        // turnId 由服务端生成、每轮唯一；它是 turn 表唯一键的一部分，不是请求键，
+        // 因此客户端重试同一提问会得到新的 turnId 并新增一行（请求键见 requestId）。
         String turnId = UUID.randomUUID().toString();
 
         // 新会话还没有人可能持锁，但仍然加锁：锁还承担「防止并发首轮同时建会话」的作用。
@@ -131,26 +150,39 @@ public class ConversationServiceImpl implements ConversationService {
             throw new SessionBusyException("上一条回答还在生成中，请稍后再试");
         }
 
+        boolean running = false;
         try {
+            // 绑定到抢锁之间会话可能被删除；进入临界区后必须再确认一次。
+            if (!sessionRepository.existsByUser(FIXED_USER_ID, sessionId)) {
+                throw new ConversationNotFoundException("会话不存在");
+            }
             // 幂等检查必须在锁内做：否则两个相同 requestId 的重试会同时判定「不存在」，
             // 各自插入一行，靠唯一索引兜底虽然不会写坏数据，但会多出一次无效的模型调用。
-            Turn replay = findReplayTurn(sessionId, request.requestId());
+            Turn replay = findReplayTurn(sessionId, request);
             if (replay != null) {
                 // 命中已完成轮次：直接释放锁，返回原回答，不重复调用模型。
                 lock.release();
                 return Flux.just(startChunk(sessionId), doneChunk(sessionId, replay.getAnswer()));
             }
 
-            // 创建新会话（如有需要）和本轮 RUNNING 记录；两步在同一事务内。
-            createRunningTurn(newSession, sessionId, turnId, request.question(), request.requestId());
-            // Redis 中没有短期状态时，使用数据库读取的完整轮次恢复 AgentState。
-            agentRuntime.restoreStateIfMissing(
-                    FIXED_USER_ID, sessionId, loadRecentAgentContext(sessionId));
+            // 登记本轮为会话当前认可的执行者并落 RUNNING 记录；两步在同一事务内。
+            createRunningTurn(sessionId, turnId, request.question(), request.requestId(), lock);
+            running = true;
+
+            // 先标记待提交，再允许 AgentScope 写缓存。原标记仍在表示上轮未确认成功，
+            // 即使缓存命中也要从 MySQL 恢复，只把 SUCCEEDED 轮次带给模型。
+            boolean rebuild = lock.beginStateWrite(dirtyKey(sessionId), dirtyTtl());
+            agentRuntime.restoreState(FIXED_USER_ID, sessionId, rebuild, () -> loadRecentAgentContext(sessionId));
         } catch (RuntimeException exception) {
             // 前置失败时响应头还没发出，异常继续上抛由 ApiExceptionHandler 转成 HTTP 错误码；
             // 这里负责把已经落库的 RUNNING 轮次收口，并立即释放锁——不能等租约到期。
-            markTurnFailed(sessionId, turnId, "会话准备失败");
-            lock.release();
+            try {
+                if (running) {
+                    markTurnFailed(sessionId, turnId, "会话准备失败");
+                }
+            } finally {
+                lock.release();
+            }
             throw exception;
         }
 
@@ -163,20 +195,25 @@ public class ConversationServiceImpl implements ConversationService {
      * 查找同一 session 下相同 requestId 的已完成轮次，用于重试幂等。
      *
      * <p>返回非 null 表示这次请求是重试且上次已成功，直接复用结果。
+     * 同键换了提问时抛 {@link RequestConflictException}：不能把无关问题的答案回放给客户端。
      *
      * @param sessionId 所属会话标识
-     * @param requestId 客户端幂等键；未提供时不做幂等
-     * @return 已成功完成的轮次；无幂等键、无匹配或上次未成功时返回 null
-     * @throws SessionBusyException 相同 requestId 的轮次仍在处理中
+     * @param request   提问请求
+     * @return 已成功完成的轮次；无请求键、无匹配或上次未成功时返回 null
+     * @throws SessionBusyException     相同 requestId 的轮次仍在处理中
+     * @throws RequestConflictException 相同 requestId 已绑定其他提问
      */
-    private Turn findReplayTurn(String sessionId, String requestId) {
-        Turn existing = turnRepository.findBySessionAndRequestId(sessionId, requestId);
+    private Turn findReplayTurn(String sessionId, QuestionRequest request) {
+        Turn existing = turnRepository.findBySessionAndRequestId(sessionId, request.requestId());
         if (existing == null) {
             return null;
         }
+        if (!request.question().equals(existing.getUserMessage())) {
+            throw new RequestConflictException("该 requestId 已绑定其他提问，请使用新的 requestId");
+        }
         if ("SUCCEEDED".equals(existing.getStatus())) {
-            LOGGER.info("命中幂等键，直接返回已完成轮次，sessionId={}, requestId={}, turnId={}",
-                    sessionId, requestId, existing.getTurnId());
+            LOGGER.info("命中请求键，直接返回已完成轮次，sessionId={}, requestId={}, turnId={}",
+                    sessionId, request.requestId(), existing.getTurnId());
             return existing;
         }
         if ("RUNNING".equals(existing.getStatus())) {
@@ -194,17 +231,15 @@ public class ConversationServiceImpl implements ConversationService {
      * <p>三条终止路径各有归属，不能混：
      * <ul>
      *   <li>正常完成 → 收到 {@code AgentResultEvent}，落 SUCCEEDED 后才发 {@code done}</li>
-     *   <li>生成出错 → {@code onErrorResume}，落 FAILED 并清短期状态，发 {@code error}</li>
+     *   <li>生成出错/超时/失锁 → {@code onErrorResume}，落 FAILED 并发 {@code error}</li>
      *   <li>客户端断开 → {@code doOnCancel}，落 INTERRUPTED；框架此时已通过
-     *       {@code onCallCancelled} 保存了 AgentState，所以只补数据库状态，不清 Redis</li>
+     *       {@code onCallCancelled} 保存了 AgentState，所以只补数据库状态</li>
      * </ul>
      * 三者的数据库更新都带 {@code status = RUNNING} 条件，因此并发到达时只有一个生效，
      * 不会把已完成的终态改回失败。
      *
-     * <p><b>收尾动作的顺序是刻意的</b>：落 SUCCEEDED 放在 {@code done} 之前，保证前端收到
-     * {@code done} 时这一轮已经在 MySQL 里可查；压缩历史放在 {@code doOnComplete}，
-     * 既不拖慢 {@code done} 的下发，又仍在流终止前完成；释放锁放在最外层的 {@code doFinally}，
-     * 保证压缩先跑完、锁后释放——顺序反了会让压缩变成无锁的 read-modify-write。
+     * <p><b>总计时器独立于分片</b>：{@code takeUntilOther} 的截止信号不随分片重置，
+     * 模型持续输出也不能无限延长本轮，锁因此不会被无限续期。
      *
      * @param sessionId 本轮会话标识
      * @param turnId    本轮轮次标识
@@ -213,33 +248,22 @@ public class ConversationServiceImpl implements ConversationService {
      * @return 前端可直接消费的事件流
      */
     private Flux<StreamChunk> buildChunks(String sessionId, String turnId, String question, SessionLock lock) {
-        return agentRuntime.streamEvents(FIXED_USER_ID, sessionId, question)
-                .<StreamChunk>handle((event, sink) -> translate(event, sink, sessionId, turnId))
-                .onErrorResume(exception -> {
-                    // 乐观锁冲突与模型故障必须分开处理：前者是「本次写入被拒绝、可以原样重试」，
-                    // 后者是「模型服务出了问题、重试也可能失败」。混成同一句文案，
-                    // 调用方无法判断该不该重试，只能盲目退避。
-                    if (exception instanceof ConcurrentSessionModificationException) {
-                        LOGGER.warn("会话状态发生乐观锁冲突，sessionId={}, turnId={}", sessionId, turnId, exception);
-                        markTurnFailed(sessionId, turnId, "会话状态冲突");
-                        clearAgentState(sessionId);
-                        return Flux.just(new StreamChunk("error",
-                                Map.of("message", "会话状态已被其他请求修改，请重试", "retryable", true)));
-                    }
-                    // 模型调用失败：轮次置 FAILED，并清掉 Redis 短期状态，
-                    // 让下一轮从 MySQL 已完成轮次重建，避免把半轮脏上下文带给模型。
-                    LOGGER.warn("流式生成失败，sessionId={}, turnId={}", sessionId, turnId, exception);
-                    markTurnFailed(sessionId, turnId, "模型调用失败");
-                    clearAgentState(sessionId);
-                    // 只回脱敏文案：原始异常可能含模型服务地址或密钥片段。
-                    return Flux.just(new StreamChunk("error",
-                            Map.of("message", "生成失败，请稍后重试", "retryable", false)));
-                })
-                .doOnComplete(() -> {
-                    // 压缩放在流终止信号上而不是 done 之前：done 只需保证 MySQL 已落库，
-                    // 压缩是 Redis 内部裁剪，对客户端不可见，不应拖慢最后一次下发。
-                    compactSafely(sessionId);
-                })
+        AtomicBoolean committed = new AtomicBoolean();
+        Mono<Void> deadline = Mono.delay(concurrencyProperties.generationTimeout())
+                .then(Mono.error(new TimeoutException("模型生成超时")));
+        Mono<Void> leaseLost = lock.onLost()
+                .then(Mono.error(new SessionBusyException("本轮已失去会话锁，请重试")));
+
+        Flux<StreamChunk> answer = Flux.defer(() -> agentRuntime.streamEvents(FIXED_USER_ID, sessionId, question))
+                .takeUntilOther(Mono.firstWithSignal(deadline, leaseLost))
+                // 收尾要做 JDBC 与 Redis，必须离开事件线程；预取 1 个避免背压堆积。
+                .publishOn(Schedulers.boundedElastic(), 1)
+                .<StreamChunk>handle((event, sink) -> translate(event, sink, sessionId, turnId, lock, committed))
+                .concatWith(Mono.defer(() -> committed.get() ? Mono.empty()
+                        : Mono.error(new IllegalStateException("模型事件流结束但没有最终结果"))))
+                .onErrorResume(exception -> Flux.just(failureChunk(sessionId, turnId, exception)));
+
+        return withHeartbeat(answer)
                 .doOnCancel(() -> {
                     // 客户端断开：AgentScope 的 onCallCancelled 已经保存了 AgentState，
                     // 所以这里只把数据库轮次从 RUNNING 收口为 INTERRUPTED，保留 Redis 上下文。
@@ -247,12 +271,28 @@ public class ConversationServiceImpl implements ConversationService {
                     LOGGER.info("客户端断开流式连接，sessionId={}, turnId={}", sessionId, turnId);
                     markTurnInterrupted(sessionId, turnId, "客户端断开");
                 })
-                // 锁必须在最外层释放：doFinally 覆盖完成、错误、取消三种终止信号，
-                // 且在 doOnComplete / doOnCancel 之后执行，保证压缩与收口都已完成。
+                // 锁必须在最外层释放：doFinally 覆盖完成、错误、取消三种终止信号。
                 .doFinally(signal -> {
                     LOGGER.debug("释放会话锁，sessionId={}, turnId={}, signal={}", sessionId, turnId, signal);
                     lock.release();
                 });
+    }
+
+    /**
+     * 正文流期间定时发送 SSE 注释帧，让 Servlet 可以借写出失败发现空闲连接已经断开。
+     *
+     * <p>心跳在第一个 {@code done} 或 {@code error} 时停止；客户端慢时允许丢心跳，
+     * 不能丢模型正文，因此对心跳用 {@code onBackpressureDrop}。
+     *
+     * @param answer 正文事件流
+     * @return 合并心跳后的事件流
+     */
+    private Flux<StreamChunk> withHeartbeat(Flux<StreamChunk> answer) {
+        Flux<StreamChunk> heartbeat = Flux.interval(concurrencyProperties.heartbeatInterval())
+                .onBackpressureDrop()
+                .map(tick -> new StreamChunk("heartbeat", Map.of()));
+        return Flux.merge(answer, heartbeat)
+                .takeUntil(chunk -> "done".equals(chunk.event()) || "error".equals(chunk.event()));
     }
 
     /**
@@ -266,9 +306,11 @@ public class ConversationServiceImpl implements ConversationService {
      * @param sink      下游发射器
      * @param sessionId 本轮会话标识
      * @param turnId    本轮轮次标识
+     * @param lock      本轮持有的会话锁
+     * @param committed 是否已提交最终回答
      */
     private void translate(AgentEvent event, SynchronousSink<StreamChunk> sink,
-            String sessionId, String turnId) {
+            String sessionId, String turnId, SessionLock lock, AtomicBoolean committed) {
         if (event instanceof TextBlockDeltaEvent delta) {
             // 分片可能为 null（模型返回空块），统一成空串，避免前端做 null 判断。
             String text = delta.getDelta() == null ? "" : delta.getDelta();
@@ -277,18 +319,79 @@ public class ConversationServiceImpl implements ConversationService {
         }
         if (event instanceof AgentResultEvent result) {
             // 走到这里说明 AgentScope 已经完成 saveStateToSession，Redis 里是最新上下文。
-            String answer = textOf(result);
-            if (answer.isBlank()) {
-                // 模型返回空回答按失败处理：不能把空回答落成 SUCCEEDED，
-                // 否则历史页会出现一个没有内容的成功轮次。
-                throw new IllegalStateException("模型没有返回文本回答");
-            }
-            // 提交回答失败必须上抛：此时轮次状态不确定，不能对客户端宣称成功。
-            // 上抛会被 onErrorResume 接住，轮次被置为 FAILED，客户端收到 error 事件。
-            completeTurn(sessionId, turnId, answer);
+            String answer = commitAnswer(sessionId, turnId, result, lock);
+            committed.set(true);
             sink.next(doneChunk(sessionId, answer));
+            sink.complete();
         }
         // 其余事件类型不下发。
+    }
+
+    /**
+     * 先确认租约，再提交数据库；短期记忆只有在数据库提交和裁剪都成功后才标记为可复用。
+     *
+     * <p>短期记忆失败不能推翻已经提交的回答：保留待提交标记，让下一轮按 MySQL 重建；
+     * 绝不因为 CAS 冲突删除别人刚写入的版本。
+     *
+     * @param sessionId 本轮会话标识
+     * @param turnId    本轮轮次标识
+     * @param event     AgentScope 最终结果事件
+     * @param lock      本轮持有的会话锁
+     * @return 本轮完整回答
+     */
+    private String commitAnswer(String sessionId, String turnId, AgentResultEvent event, SessionLock lock) {
+        Msg result = event.getResult();
+        String answer = result == null ? null : result.getTextContent();
+        if (answer == null || answer.isBlank()) {
+            // 模型返回空回答按失败处理：不能把空回答落成 SUCCEEDED，
+            // 否则历史页会出现一个没有内容的成功轮次。
+            throw new IllegalStateException("模型没有返回文本回答");
+        }
+        // 提交前再确认真实租约：续期通知是异步的，可能在租约过期之后才送达。
+        if (!lock.isOwner()) {
+            throw new SessionBusyException("本轮已失去会话锁，请重试");
+        }
+        // 提交失败必须上抛：此时轮次状态不确定，不能对客户端宣称成功。
+        completeTurn(sessionId, turnId, answer, lock);
+        try {
+            if (lock.isOwner()) {
+                agentRuntime.compactHistory(FIXED_USER_ID, sessionId);
+                // 只有数据库提交和裁剪都成功，才把短期记忆标记为可复用。
+                lock.finishStateWrite(dirtyKey(sessionId));
+            }
+        } catch (RuntimeException exception) {
+            // 回答已经落库，缓存失败不能推翻它；标记留给下一轮按 MySQL 重建。
+            LOGGER.warn("已提交回答，短期记忆将在下轮重建，sessionId={}, turnId={}", sessionId, turnId, exception);
+        }
+        return answer;
+    }
+
+    /**
+     * 将生成、版本及超时错误转成稳定的 SSE 文案；待提交标记留给下一轮恢复，避免误删新版本。
+     *
+     * <p>冲突、超时与锁不可用都属于「换原键重试可能成功」，模型故障则重试也可能失败，
+     * 因此通过 {@code retryable} 明确区分，调用方不必盲目退避。
+     *
+     * @param sessionId 本轮会话标识
+     * @param turnId    本轮轮次标识
+     * @param error     流内错误
+     * @return {@code error} 事件
+     */
+    private StreamChunk failureChunk(String sessionId, String turnId, Throwable error) {
+        boolean conflict = error instanceof ConcurrentSessionModificationException
+                || error instanceof SessionBusyException;
+        boolean timedOut = error instanceof TimeoutException;
+        boolean unavailable = error instanceof LockUnavailableException;
+        String reason = conflict ? "会话状态已变化，请重试"
+                : timedOut ? "生成超时，请重试"
+                : unavailable ? "会话服务暂时不可用，请稍后重试"
+                : "生成失败，请稍后重试";
+        LOGGER.warn("流式轮次失败，sessionId={}, turnId={}, type={}",
+                sessionId, turnId, error.getClass().getSimpleName());
+        markTurnFailed(sessionId, turnId, reason);
+        // 只回脱敏文案：原始异常可能含模型服务地址或密钥片段。
+        return new StreamChunk("error",
+                Map.of("message", reason, "retryable", conflict || timedOut || unavailable));
     }
 
     /**
@@ -315,25 +418,16 @@ public class ConversationServiceImpl implements ConversationService {
         return new StreamChunk("done", Map.of("sessionId", sessionId, "answer", answer));
     }
 
-    /**
-     * 压缩短期上下文；失败时清掉 Redis 状态让下一轮从 MySQL 重建，不影响已落库的结果。
-     *
-     * @param sessionId 本轮会话标识
-     */
-    private void compactSafely(String sessionId) {
-        try {
-            agentRuntime.compactHistory(FIXED_USER_ID, sessionId);
-        } catch (RuntimeException exception) {
-            // 数据库已保存完整轮次；Redis 压缩失败时清除缓存，下轮从 MySQL 恢复即可。
-            LOGGER.warn("Redis 短期状态压缩失败，会在下次请求时从 MySQL 恢复，sessionId={}", sessionId, exception);
-            clearAgentState(sessionId);
-        }
+    /** 每个会话只留一个待提交标记；过期时间覆盖状态空闲期及本轮可能持锁的时间。 */
+    private static String dirtyKey(String sessionId) {
+        return STATE_DIRTY_PREFIX + sessionId;
     }
 
-    /** 取出最终结果事件里的文本内容；结果为空时返回空串。 */
-    private String textOf(AgentResultEvent event) {
-        Msg result = event.getResult();
-        return result == null || result.getTextContent() == null ? "" : result.getTextContent();
+    /** 待提交标记的存活时长：覆盖状态空闲期与本轮持锁窗口，避免标记提前消失。 */
+    private Duration dirtyTtl() {
+        return memoryProperties.stateTtl()
+                .plus(concurrencyProperties.sessionLockMaxHold())
+                .plus(concurrencyProperties.sessionLockTtl());
     }
 
     /** 查询当前用户最近会话，并限制调用方传入的页大小。 */
@@ -403,34 +497,41 @@ public class ConversationServiceImpl implements ConversationService {
     }
 
     /**
-     * 委托事务服务建会话并插入 RUNNING 轮次，并捕获唯一索引冲突。
+     * 委托事务服务登记执行者并插入 RUNNING 轮次，并捕获唯一索引冲突。
      *
      * <p>捕获必须放在事务边界<b>之外</b>：{@code DuplicateKeyException} 抛出时事务已被标记
      * 回滚，在事务方法内部 catch 会让异常不再上抛、事务反而继续提交。事务方法本身
      * 不处理该异常，由本方法接住后转成 409 语义的 {@link SessionBusyException}。
      *
-     * @param newSession 是否为首次提问（需要新建会话）
-     * @param sessionId  会话标识
-     * @param turnId     轮次标识
-     * @param question   用户本轮提问
-     * @param requestId  客户端幂等键，可为 null
+     * @param sessionId 会话标识
+     * @param turnId    轮次标识
+     * @param question  用户本轮提问
+     * @param requestId 客户端请求键，可为 null
+     * @param lock      本轮持有的会话锁
      */
-    private void createRunningTurn(boolean newSession, String sessionId, String turnId,
-            String question, String requestId) {
+    private void createRunningTurn(String sessionId, String turnId,
+            String question, String requestId, SessionLock lock) {
         try {
             turnTransactionService.createRunningTurn(
-                    FIXED_USER_ID, newSession, sessionId, turnId, question, requestId);
+                    FIXED_USER_ID, sessionId, turnId, question, requestId, lock);
         } catch (DuplicateKeyException exception) {
             // 唯一索引是幂等的最后一道防线：锁内的幂等检查已经查过一次，这里仍冲突
             // 只可能是锁租约过期后另一个请求插入了相同 requestId。
-            LOGGER.warn("插入轮次撞幂等唯一索引，sessionId={}, requestId={}", sessionId, requestId);
+            LOGGER.warn("插入轮次撞请求键唯一索引，sessionId={}, requestId={}", sessionId, requestId);
             throw new SessionBusyException("同一请求正在处理中，请稍后再试");
         }
     }
 
-    /** 委托事务服务在同一数据库事务中提交最终回答并更新会话活跃时间。 */
-    private void completeTurn(String sessionId, String turnId, String answer) {
-        turnTransactionService.completeTurn(FIXED_USER_ID, sessionId, turnId, answer);
+    /**
+     * 委托事务服务在同一数据库事务中校验执行者、提交最终回答并更新会话活跃时间。
+     *
+     * @param sessionId 会话标识
+     * @param turnId    轮次标识
+     * @param answer    本轮完整回答
+     * @param lock      本轮持有的会话锁
+     */
+    private void completeTurn(String sessionId, String turnId, String answer, SessionLock lock) {
+        turnTransactionService.completeTurn(FIXED_USER_ID, sessionId, turnId, answer, lock);
     }
 
     /** 读取最近已完成轮次并转换为 AgentScope 所需的用户、助手上下文消息。 */

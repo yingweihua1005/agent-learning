@@ -2,10 +2,12 @@ package com.ai.agentlearning.controller;
 
 import com.ai.agentlearning.exception.ConversationNotFoundException;
 import com.ai.agentlearning.exception.LockUnavailableException;
+import com.ai.agentlearning.exception.RequestConflictException;
 import com.ai.agentlearning.exception.SessionBusyException;
 import io.agentscope.core.state.ConcurrentSessionModificationException;
 import java.util.Map;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
@@ -22,15 +24,14 @@ public class ApiExceptionHandler {
                 .findFirst()
                 .map(error -> error.getDefaultMessage() == null ? "请求参数无效" : error.getDefaultMessage())
                 .orElse("请求参数无效");
-        return ResponseEntity.badRequest().body(Map.of("message", message));
+        return error(HttpStatus.BAD_REQUEST, message);
     }
 
     /** 将不存在或不属于当前用户的会话作为 HTTP 404 返回。 */
     @ExceptionHandler(ConversationNotFoundException.class)
     public ResponseEntity<Map<String, String>> handleConversationNotFound(
             ConversationNotFoundException exception) {
-        return ResponseEntity.status(HttpStatus.NOT_FOUND)
-                .body(Map.of("message", exception.getMessage()));
+        return error(HttpStatus.NOT_FOUND, exception.getMessage());
     }
 
     /**
@@ -44,8 +45,23 @@ public class ApiExceptionHandler {
      */
     @ExceptionHandler(SessionBusyException.class)
     public ResponseEntity<Map<String, String>> handleSessionBusy(SessionBusyException exception) {
-        return ResponseEntity.status(HttpStatus.CONFLICT)
-                .body(Map.of("message", exception.getMessage()));
+        return error(HttpStatus.CONFLICT, exception.getMessage());
+    }
+
+    /**
+     * 同键不同提问或会话也返回 409，但客户端不能用当前键重试。
+     *
+     * <p>与 {@link SessionBusyException} 同为 409，区别在 {@code retryable}：
+     * 忙碌可以等上一条结束后用<b>原键</b>重试；本冲突无论等多久、用原键重试多少次
+     * 都不会成功，客户端必须换一个新的 requestId。
+     *
+     * @param exception 请求键冲突异常
+     * @return 409 响应，带 {@code retryable = false}
+     */
+    @ExceptionHandler(RequestConflictException.class)
+    public ResponseEntity<Map<String, Object>> handleRequestConflict(RequestConflictException exception) {
+        return ResponseEntity.status(HttpStatus.CONFLICT).contentType(MediaType.APPLICATION_JSON)
+                .body(Map.of("message", exception.getMessage(), "retryable", false));
     }
 
     /**
@@ -54,9 +70,8 @@ public class ApiExceptionHandler {
      * <p>这是最后一道防线被触发：会话锁已放行，但两个请求仍重叠读写同一份 AgentState。
      * 能走到这里说明锁租约过期或 Redis 抖动，属于异常事件，需要调用方显式重试。
      *
-     * <p><b>实际触发范围</b>：乐观锁冲突发生在 AgentScope 写回状态时，此时 SSE 响应头已发出，
-     * 因此问答链路上它会被 {@code ConversationServiceImpl} 的 {@code onErrorResume} 接住并转成
-     * 流内 {@code error} 事件，不会走到本方法。本方法只为将来新增的非流式同步入口预留。
+     * <p>首帧前重建 Redis 状态时也可能遇到版本冲突，此处返回 JSON 409；
+     * 首帧发出后的冲突由业务流转成 SSE {@code error} 事件。
      *
      * @param exception AgentScope 抛出的并发修改异常
      * @return 409 响应
@@ -64,8 +79,7 @@ public class ApiExceptionHandler {
     @ExceptionHandler(ConcurrentSessionModificationException.class)
     public ResponseEntity<Map<String, String>> handleConcurrentModification(
             ConcurrentSessionModificationException exception) {
-        return ResponseEntity.status(HttpStatus.CONFLICT)
-                .body(Map.of("message", "会话状态已被其他请求修改，请重试"));
+        return error(HttpStatus.CONFLICT, "会话状态已被其他请求修改，请重试");
     }
 
     /**
@@ -79,13 +93,25 @@ public class ApiExceptionHandler {
      */
     @ExceptionHandler(LockUnavailableException.class)
     public ResponseEntity<Map<String, String>> handleLockUnavailable(LockUnavailableException exception) {
-        return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
-                .body(Map.of("message", "会话服务暂时不可用，请稍后重试"));
+        return error(HttpStatus.SERVICE_UNAVAILABLE, "会话服务暂时不可用，请稍后重试");
     }
 
     /** 将 UUID 或分页参数格式错误作为 HTTP 400 返回。 */
     @ExceptionHandler(IllegalArgumentException.class)
     public ResponseEntity<Map<String, String>> handleInvalidArgument(IllegalArgumentException exception) {
-        return ResponseEntity.badRequest().body(Map.of("message", exception.getMessage()));
+        return error(HttpStatus.BAD_REQUEST, exception.getMessage() == null ? "请求参数无效" : exception.getMessage());
+    }
+
+    /**
+     * 显式声明 JSON。SSE 的异步分派可能已选中 text/event-stream 但尚未提交首帧，
+     * 此时仍需返回 JSON，否则客户端会拿到一个解析不了的错误体。
+     *
+     * @param status  HTTP 状态码
+     * @param message 面向用户的脱敏文案
+     * @return JSON 错误响应
+     */
+    private ResponseEntity<Map<String, String>> error(HttpStatus status, String message) {
+        return ResponseEntity.status(status).contentType(MediaType.APPLICATION_JSON)
+                .body(Map.of("message", message));
     }
 }

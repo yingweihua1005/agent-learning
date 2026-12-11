@@ -1,6 +1,9 @@
 package com.ai.agentlearning.concurrency;
 
+import java.time.Duration;
 import java.util.concurrent.atomic.AtomicBoolean;
+import reactor.core.publisher.Mono;
+import reactor.core.publisher.Sinks;
 
 /**
  * 一次分布式锁的持有凭证。
@@ -25,6 +28,8 @@ public final class SessionLock {
     private final String description;
     /** 看门狗续期任务；无续期时为 null。 */
     private final LockRenewal renewal;
+    /** 看门狗无法继续保证租约时由它发出；正常主动释放不触发此信号。 */
+    private final Sinks.Empty<Void> lost;
     /** 释放是否已执行，保证幂等。 */
     private final AtomicBoolean released = new AtomicBoolean(false);
 
@@ -36,14 +41,61 @@ public final class SessionLock {
      * @param token       随机令牌
      * @param description 可读描述
      * @param renewal     看门狗续期任务，可为 null
+     * @param lost        租约失效信号
      */
     SessionLock(RedisLockService service, String key, String token, String description,
-            LockRenewal renewal) {
+            LockRenewal renewal, Sinks.Empty<Void> lost) {
         this.service = service;
         this.key = key;
         this.token = token;
         this.description = description;
         this.renewal = renewal;
+        this.lost = lost;
+    }
+
+    /**
+     * 等待失去租约；流可以据此取消模型订阅，而不是继续使用已不属于本轮的状态。
+     *
+     * <p>看门狗续期失败（锁被他人抢到，或已达最长持有时长）时发出信号。
+     * 正常主动 {@link #release()} 不会触发它——主动释放说明本轮已经收尾，
+     * 不需要再通知正在进行的流。
+     *
+     * @return 失去租约时完成，否则一直挂起
+     */
+    public Mono<Void> onLost() {
+        return lost.asMono();
+    }
+
+    /**
+     * 提交结果前确认真实租约仍有效；数据库也会独立检查当前执行者。
+     *
+     * <p>直接读 Redis 而不依赖看门狗的通知时序：通知是异步的，可能在租约已经过期之后
+     * 才送达；提交前再查一次可以在最关键的位置拦住「用别人的锁提交」。
+     *
+     * @return 本轮仍是 Redis 中记录的持有者时返回 true
+     */
+    public boolean isOwner() {
+        return !released.get() && service.isOwner(this);
+    }
+
+    /**
+     * 在持有租约时标记状态为待提交；返回是否需要丢弃前一轮的缓存快照。
+     *
+     * @param dirtyKey 待提交标记的 Redis 键名
+     * @param ttl      标记的存活时长
+     * @return 上一轮留下未提交标记时返回 true，此时必须从 MySQL 重建
+     */
+    public boolean beginStateWrite(String dirtyKey, Duration ttl) {
+        return service.beginStateWrite(this, dirtyKey, ttl);
+    }
+
+    /**
+     * 只有本轮仍持有租约时，才允许把短期记忆标记为可复用。
+     *
+     * @param dirtyKey 待提交标记的 Redis 键名
+     */
+    public void finishStateWrite(String dirtyKey) {
+        service.finishStateWrite(this, dirtyKey);
     }
 
     /** 返回锁的 Redis 键名。 */
