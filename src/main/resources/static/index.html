@@ -171,6 +171,7 @@
         <div class="panel-header">
             <h2 class="panel-title" id="panel-title">当前对话</h2>
             <div class="header-actions">
+                <span class="tag">SSE 流式</span>
                 <span class="session-id" id="session-id">尚未创建会话</span>
                 <button type="button" class="new-chat-button" id="new-chat-button">新建对话</button>
             </div>
@@ -204,6 +205,38 @@
         const $sessionId = $("#session-id");
         const $newChat = $("#new-chat-button");
         let currentSessionId = null;
+        // 当前正在进行的流式请求；新建对话时用它中断，避免旧流继续往已清空的历史里写内容。
+        let activeStream = null;
+
+        /**
+         * 把 SSE 字节流解析成事件帧。fetch 返回的 chunk 是按字节切的，一个帧可能被拆开、多个帧也可能粘连，
+         * 所以必须按空行分帧并缓存未完成的尾巴；data 里的中文跨 chunk 时还要靠 {stream:true} 的 decoder 拼接。
+         */
+        function parseSseChunks(chunk, buffer, decoder) {
+            const text = buffer + decoder.decode(chunk, { stream: true });
+            const parts = text.split("\n\n");
+            // 最后一段可能只是半个帧，留在 buffer 里等下一个 chunk。
+            return { events: parts.slice(0, -1), buffer: parts[parts.length - 1] };
+        }
+
+        /**
+         * 解析单帧文本，取出事件名与 data。SSE 的 data 字段可能分行，规范要求用换行拼起来。
+         * 没写 event: 的帧按协议默认事件 message 处理。
+         */
+        function parseSseEvent(frame) {
+            let event = "message";
+            const dataLines = [];
+            frame.split("\n").forEach(function (line) {
+                if (line.startsWith("event:")) {
+                    event = line.slice(6).trim();
+                } else if (line.startsWith("data:")) {
+                    // 规范允许 data: 后跟一个空格，去掉它但不吃掉正文里的空格。
+                    const value = line.slice(5);
+                    dataLines.push(value.startsWith(" ") ? value.slice(1) : value);
+                }
+            });
+            return { event: event, data: dataLines.join("\n") };
+        }
 
         function setBusy(busy) {
             $send.prop("disabled", busy).text(busy ? "正在请求…" : "发送提问");
@@ -212,6 +245,11 @@
         }
 
         function resetConversation() {
+            // 新建对话时中断旧流：否则后端还在生成，分片会继续写进刚清空的历史区。
+            if (activeStream) {
+                activeStream.abort();
+                activeStream = null;
+            }
             currentSessionId = null;
             $sessionId.text("尚未创建会话");
             $history.empty().append($("<div>", {
@@ -232,7 +270,7 @@
             return $content;
         }
 
-        $form.on("submit", function (event) {
+        $form.on("submit", async function (event) {
             event.preventDefault();
             const question = $.trim($question.val());
             if (!question) {
@@ -243,32 +281,71 @@
             setBusy(true);
             $history.find(".empty-state").remove();
             addMessage("user", "你", question);
-            const $reply = addMessage("assistant", "Agent", "正在调用模型…", "pending");
+            const $reply = addMessage("assistant", "Agent", "正在生成…", "pending");
             $question.val("");
 
-            $.ajax({
-                url: "/api/ask",
-                method: "POST",
-                contentType: "application/json; charset=utf-8",
-                dataType: "json",
-                data: JSON.stringify({ sessionId: currentSessionId, question: question }),
-                timeout: 120000
-            }).done(function (response) {
-                currentSessionId = response.sessionId;
-                $sessionId.text("会话 " + currentSessionId.slice(0, 8));
-                $reply.removeClass("pending").text(response.answer || "模型返回了空回答。");
-            }).fail(function (xhr, textStatus) {
-                let message = "请求失败，请检查模型配置和服务日志。";
-                if (textStatus === "timeout") {
-                    message = "请求超时，请稍后重试，或检查模型服务是否可用。";
-                } else if (xhr.responseJSON && xhr.responseJSON.message) {
-                    message = xhr.responseJSON.message;
+            // fetch + ReadableStream：原生 EventSource 只支持 GET，这里是 POST，所以手动读 SSE 流。
+            const controller = new AbortController();
+            activeStream = controller;
+            let buffer = "";
+            let answer = "";
+            const decoder = new TextDecoder("utf-8");
+
+            try {
+                const response = await fetch("/api/ask/stream", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ sessionId: currentSessionId, question: question }),
+                    signal: controller.signal
+                });
+                if (!response.ok || !response.body) {
+                    throw new Error("HTTP " + response.status);
                 }
-                $reply.removeClass("pending").addClass("error").text(message);
-            }).always(function () {
+
+                const reader = response.body.getReader();
+                while (true) {
+                    const chunk = await reader.read();
+                    if (chunk.done) break;
+                    const parsed = parseSseChunks(chunk.value, buffer, decoder);
+                    buffer = parsed.buffer;
+                    parsed.events.forEach(function (frame) {
+                        if (!frame.trim()) return;
+                        const sse = parseSseEvent(frame);
+                        if (!sse.data) return;
+                        const data = JSON.parse(sse.data);
+                        if (sse.event === "start") {
+                            // 首帧带回服务端生成的 sessionId，后续轮次必须带着它才能续上上下文。
+                            currentSessionId = data.sessionId;
+                            $sessionId.text("会话 " + currentSessionId.slice(0, 8));
+                            $reply.removeClass("pending").text("");
+                        } else if (sse.event === "delta") {
+                            // 逐片累加后整体覆盖：避免反复拼字符串时不小心丢字，也保持 .text() 的转义语义。
+                            answer += data.text;
+                            $reply.text(answer);
+                        } else if (sse.event === "done") {
+                            // 用服务端的完整回答做最终对齐，消除分片累积可能出现的偏差。
+                            $reply.removeClass("pending").text(data.answer || "模型返回了空回答。");
+                        } else if (sse.event === "error") {
+                            $reply.removeClass("pending").addClass("error").text(data.message || "生成失败");
+                        }
+                    });
+                }
+                // 流正常结束但一次文本都没收到：给出提示，而不是留一个空白气泡。
+                if (!answer && !$reply.hasClass("error")) {
+                    $reply.removeClass("pending").text("模型返回了空回答。");
+                }
+            } catch (error) {
+                if (error.name === "AbortError") {
+                    // 主动中断（新建对话）时不清空已显示的内容，交给 resetConversation 处理。
+                    return;
+                }
+                $reply.removeClass("pending").addClass("error")
+                      .text("请求失败：" + (error.message || "请检查模型配置和服务日志。"));
+            } finally {
+                if (activeStream === controller) activeStream = null;
                 setBusy(false);
                 $question.trigger("focus");
-            });
+            }
         });
 
         $newChat.on("click", function () {

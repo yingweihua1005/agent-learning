@@ -22,7 +22,7 @@ public class AgentConfiguration {
                 // 关闭流式输出：模型生成完整回答后才返回一个结果。
                 // 因此当前 HTTP 接口会等模型生成结束，再一次性把回答返回给前端；
                 // 若设为 true，模型会分片返回，还需要把 Controller 改造成 SSE 等流式接口。
-                .stream(false)
+                .stream(true)//false为非流式
                 // GenerateOptions 是“本次模型生成请求”的参数集合，用来控制模型如何生成回答，
                 // 例如最大输出 token 数、温度等采样参数。这里用 builder 逐项设置；当前只显式
                 // 设置最大输出 token 数，未设置的选项由 AgentScope / 模型服务使用各自默认值。
@@ -44,35 +44,4 @@ public class AgentConfiguration {
                 .build();
     }
 
-    /**
-     * 流式回答专用的模型 Bean：只把 stream 开关打开，其余参数与上面的非流式模型保持一致。
-     * 单独建 Bean 是为了不改动 chatModel / agent 的配置，保证 /api/ask 的非流式行为完全不变。
-     * stream(true) 会让 OpenAI 兼容接口以 SSE 分片返回，AgentScope 再把这些分片转成事件流。
-     */
-    @Bean
-    OpenAIChatModel streamingChatModel(AgentProperties properties) {
-        return OpenAIChatModel.builder()
-                .apiKey(properties.apiKey())
-                .baseUrl(properties.baseUrl())
-                .modelName(properties.model())
-                // 与 chatModel 唯一的区别：请求模型服务时开启逐 token 流式返回。
-                .stream(true)
-                .generateOptions(GenerateOptions.builder()
-                        .maxCompletionTokens(properties.maxCompletionTokens())
-                        .build())
-                .build();
-    }
-
-    /**
-     * 流式回答专用的 ReActAgent Bean，注入上面 stream(true) 的模型。
-     * 仅服务于 /api/ask/stream；与原 agent Bean 是两个独立实例，互不影响。
-     */
-    @Bean
-    ReActAgent streamingAgent(OpenAIChatModel streamingChatModel) {
-        return ReActAgent.builder()
-                .name("learning-agent-streaming")
-                .sysPrompt("你是一个简洁、准确的问答助手。")
-                .model(streamingChatModel)
-                .build();
-    }
 }

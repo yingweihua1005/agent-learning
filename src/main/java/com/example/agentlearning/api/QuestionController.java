@@ -13,12 +13,14 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.http.MediaType;
+import org.springframework.http.codec.ServerSentEvent;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 import reactor.core.Disposable;
+import reactor.core.publisher.Flux;
 
 @RestController
 @RequestMapping("/api")
@@ -30,14 +32,6 @@ public class QuestionController {
     @Resource
     private ReActAgent agent;
 
-    private final ReActAgent streamingAgent;
-
-    /**
-     * 构造器只注入流式 Agent；原有的 @Resource agent 字段保持不动，/api/ask 仍然走它。
-     */
-    public QuestionController(@Qualifier("streamingAgent") ReActAgent streamingAgent) {
-        this.streamingAgent = streamingAgent;
-    }
 
     @PostMapping("/ask")
     public AnswerResponse ask(@RequestBody QuestionRequest request) {
@@ -68,70 +62,43 @@ public class QuestionController {
      * 该方法只新增链路，不改动 /api/ask 的非流式实现。
      */
     @PostMapping(value = "/ask/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
-    public SseEmitter askStream(@RequestBody QuestionRequest request) {
-        // 与非流式接口保持同样的入参语义：question 必填，sessionId 缺省时新建。
+    public Flux<ServerSentEvent<Object>> askStream(@RequestBody QuestionRequest request) {
+        // 校验与会话语义保持和非流式 /api/ask 一致
         String question = request.question();
         if (question == null || question.isBlank()) {
             throw new IllegalArgumentException("question 不能为空");
         }
-        String sessionId = request.sessionId();
-        if (sessionId == null || sessionId.isBlank()) {
-            sessionId = UUID.randomUUID().toString();
-        }
-        // Lambda 中要用会话 ID，先固化引用；上面那段可变赋值不能直接被捕获。
-        final String resolvedSessionId = sessionId;
+        String sessionId = (request.sessionId() == null || request.sessionId().isBlank())
+                ? UUID.randomUUID().toString() : request.sessionId();
+        RuntimeContext context = RuntimeContext.builder().sessionId(sessionId).build();
 
-        SseEmitter emitter = new SseEmitter(SSE_TIMEOUT_MS);
-        AtomicReference<Disposable> subscription = new AtomicReference<>();
-        AtomicBoolean finished = new AtomicBoolean(false);
-        StringBuilder answer = new StringBuilder();
-        AtomicReference<String> finalAnswer = new AtomicReference<>();
+        // 首帧立即下发响应头,前端尽快拿到 sessionId
+        Flux<ServerSentEvent<Object>> start = Flux.just(
+                ServerSentEvent.<Object>builder().event("start")
+                        .data(Map.of("sessionId", sessionId)).build());
 
-        // 客户端断开或超时后取消上游订阅，避免模型继续生成无人接收的 token。
-        emitter.onError(throwable -> cancelUpstream(subscription));
-        emitter.onTimeout(() -> {
-            cancelUpstream(subscription);
-            completeOnce(emitter, finished);
-        });
+        // 只映射正文分片与最终结果;AgentResultEvent 自带完整回答,不需要 StringBuilder 累积
+        Flux<ServerSentEvent<Object>> body = agent.streamEvents(question, context)
+                .filter(e -> e instanceof TextBlockDeltaEvent || e instanceof AgentResultEvent)
+                .map(e -> e instanceof TextBlockDeltaEvent delta
+                        ? ServerSentEvent.<Object>builder().event("delta")
+                        .data(Map.of("text", delta.getDelta())).build()
+                        : ServerSentEvent.<Object>builder().event("done")
+                        .data(doneData(sessionId, (AgentResultEvent) e)).build())
+                .onErrorResume(e -> Flux.just(ServerSentEvent.<Object>builder()
+                        .event("error").data(Map.of("message", String.valueOf(e.getMessage()))).build()));
 
-        // 先发 start 让响应头立即下发；否则模型首字很慢时客户端会一直等不到 SSE 连接建立。
-        sendEvent(emitter, "start", Map.of("sessionId", resolvedSessionId), subscription);
-
-        RuntimeContext context = RuntimeContext.builder()
-                .sessionId(resolvedSessionId)
-                .build();
-        Disposable disposable = streamingAgent.streamEvents(question, context)
-                .doOnNext(event -> {
-                    if (event instanceof TextBlockDeltaEvent delta && delta.getDelta() != null) {
-                        // 只把正文分片推给前端：推理、工具调用等事件不暴露，保持与 /api/ask 的回答语义一致。
-                        answer.append(delta.getDelta());
-                        sendEvent(emitter, "delta", Map.of("text", delta.getDelta()), subscription);
-                    } else if (event instanceof AgentResultEvent result
-                            && result.getResult() != null
-                            && result.getResult().getTextContent() != null) {
-                        // 兜底：若模型服务端忽略了 stream 参数而没有产生分片，用最终完整结果补上。
-                        finalAnswer.set(result.getResult().getTextContent());
-                    }
-                })
-                .subscribe(
-                        ignored -> { },
-                        error -> {
-                            // error 与 done 互斥，finished 保证只发一次终止帧。
-                            sendEvent(emitter, "error",
-                                    Map.of("message", error.getMessage() == null ? "" : error.getMessage()),
-                                    subscription);
-                            completeOnce(emitter, finished);
-                        },
-                        () -> {
-                            String text = answer.length() > 0 ? answer.toString() : finalAnswer.get();
-                            sendEvent(emitter, "done",
-                                    Map.of("sessionId", resolvedSessionId, "answer", text == null ? "" : text),
-                                    subscription);
-                            completeOnce(emitter, finished);
-                        });
-        subscription.set(disposable);
-        return emitter;
+        // 断开 / 超时 / 收口全部交给 Spring 的 Flux→SSE 桥接器
+        return Flux.concat(start, body);
     }
+
+    /** 构造 done 的 data:沿用原来的 {sessionId, answer} 结构,前端零改动。 */
+    private static Map<String, String> doneData(String sessionId, AgentResultEvent event) {
+        Msg result = event.getResult();
+        return Map.of("sessionId", sessionId,
+                "answer", result == null || result.getTextContent() == null ? "" : result.getTextContent());
+    }
+
 
     /**
      * 发送一条命名 SSE 事件；写失败说明客户端已断开，此时取消上游生成。
