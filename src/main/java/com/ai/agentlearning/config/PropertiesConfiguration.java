@@ -5,6 +5,6 @@ import org.springframework.context.annotation.Configuration;
 
 /** 注册强类型配置，供 Spring 依赖注入使用。 */
 @Configuration
-@EnableConfigurationProperties({AgentProperties.class, TokenBudgetProperties.class})
+@EnableConfigurationProperties({AgentProperties.class, TokenBudgetProperties.class, RollingSummaryProperties.class})
 public class PropertiesConfiguration {
 }

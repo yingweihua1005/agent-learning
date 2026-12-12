@@ -139,10 +139,10 @@ class AgentRuntimeCompactionTest {
         assertEquals(1.0, count("trimmed"), "成功裁剪应计数");
     }
 
-    /** 单条消息就超预算时不裁成空上下文，交给调用前准入拒绝。 */
+    /** 最近一轮超预算时允许移除所有历史。 */
     @Test
-    @DisplayName("单条超预算时放弃裁剪并计数")
-    void skipsTrimWhenSingleMessageExceedsBudget() {
+    @DisplayName("最近一轮超预算时清空完整历史")
+    void clearsHistoryWhenLatestTurnExceedsBudget() {
         String huge = "这是一段很长的对话内容用于撑大token占用".repeat(2000);
         List<Msg> context = new ArrayList<>();
         context.add(msg(MsgRole.USER, huge));
@@ -151,11 +151,10 @@ class AgentRuntimeCompactionTest {
 
         runtime.compactHistory(USER, SESSION);
 
-        // 每条都放不进预算，算法返回 size 表示放弃——不应写回一个空或畸形上下文。
-        verify(store, never()).saveIfVersion(anyString(), anyString(), anyString(), any(), anyLong());
-        // 放弃不能静默：必须按「token 预算不可满足」计数，而不是「缺少 USER 边界」。
-        assertEquals(1.0, count("skipped_token_unsatisfiable"), "应计入 token 预算不可满足");
-        assertEquals(0.0, count("skipped_no_user_boundary"), "不应误记为缺少裁剪边界");
+        ArgumentCaptor<AgentState> captor = ArgumentCaptor.forClass(AgentState.class);
+        verify(store).saveIfVersion(anyString(), anyString(), anyString(), captor.capture(), anyLong());
+        assertTrue(captor.getValue().contextMutable().isEmpty());
+        assertEquals(1.0, count("trimmed"));
     }
 
     /**

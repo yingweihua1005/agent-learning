@@ -1,5 +1,6 @@
 package com.ai.agentlearning.repository;
 
+import com.ai.agentlearning.agent.ConversationSummary;
 import com.ai.agentlearning.entity.ConversationSession;
 import com.ai.agentlearning.mapper.ConversationSessionMapper;
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
@@ -34,6 +35,8 @@ public class ConversationSessionRepository extends BaseRepository<ConversationSe
     /** 查询指定用户最近活跃的会话，并限制单次返回数量。 */
     public List<ConversationSession> findRecentByUser(String userId, int limit) {
         return sessionMapper.selectList(new LambdaQueryWrapper<ConversationSession>()
+                .select(ConversationSession::getSessionId, ConversationSession::getTitle,
+                        ConversationSession::getCreatedAt, ConversationSession::getUpdatedAt)
                 .eq(ConversationSession::getUserId, userId)
                 .orderByDesc(ConversationSession::getUpdatedAt)
                 .orderByDesc(ConversationSession::getSessionId)
@@ -79,6 +82,31 @@ public class ConversationSessionRepository extends BaseRepository<ConversationSe
                 .eq(ConversationSession::getActiveTurnId, turnId)
                 .set(ConversationSession::getActiveTurnId, null)
                 .set(ConversationSession::getUpdatedAt, now)) == 1;
+    }
+
+    /** 摘要和游标从同一行读取，使冷恢复始终使用同一个检查点。 */
+    public ConversationSummary loadSummary(String userId, String sessionId) {
+        ConversationSession row = sessionMapper.selectOne(new LambdaQueryWrapper<ConversationSession>()
+                .select(ConversationSession::getMemorySummary, ConversationSession::getMemorySummaryThroughId,
+                        ConversationSession::getMemorySummaryFailures, ConversationSession::getMemorySummaryRetryAt)
+                .eq(ConversationSession::getUserId, userId)
+                .eq(ConversationSession::getSessionId, sessionId));
+        return row == null ? ConversationSummary.EMPTY : new ConversationSummary(row.getMemorySummary(),
+                row.getMemorySummaryThroughId(), row.getMemorySummaryFailures(), row.getMemorySummaryRetryAt());
+    }
+
+    /** 当前轮次与旧游标都匹配时才提交，阻止过期执行者覆盖摘要。 */
+    public boolean saveSummary(String userId, String sessionId, String turnId, long expectedThroughId,
+            ConversationSummary summary) {
+        return sessionMapper.update(null, new LambdaUpdateWrapper<ConversationSession>()
+                .eq(ConversationSession::getUserId, userId)
+                .eq(ConversationSession::getSessionId, sessionId)
+                .eq(ConversationSession::getActiveTurnId, turnId)
+                .eq(ConversationSession::getMemorySummaryThroughId, expectedThroughId)
+                .set(ConversationSession::getMemorySummary, summary.text())
+                .set(ConversationSession::getMemorySummaryThroughId, summary.throughTurnId())
+                .set(ConversationSession::getMemorySummaryFailures, summary.failures())
+                .set(ConversationSession::getMemorySummaryRetryAt, summary.retryAt())) == 1;
     }
 
     /** 删除指定用户拥有的会话；数据库外键负责级联删除 turn 记录。 */

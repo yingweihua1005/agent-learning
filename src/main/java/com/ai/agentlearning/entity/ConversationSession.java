@@ -24,6 +24,14 @@ public class ConversationSession {
     /** 当前允许提交最终回答的轮次；由轮次创建事务设置，成功提交时清除。 */
     private String activeTurnId;
 
+    /** 供长会话接续的摘要以及摘要覆盖的最后一个已完成轮次。 */
+    private String memorySummary;
+    private long memorySummaryThroughId;
+
+    /** 跨实例共享的连续失败次数与下次允许尝试的时刻。 */
+    private int memorySummaryFailures;
+    private LocalDateTime memorySummaryRetryAt;
+
     /** 会话创建时间。 */
     private LocalDateTime createdAt;
 

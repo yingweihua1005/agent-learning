@@ -1,6 +1,6 @@
 # AgentScope Java 2 · 多轮对话与短期记忆
 
-当前工程在 `stage2` 分支实现多轮对话短期记忆：MySQL 的 `turn` 表每轮一行保存用户问题和 Agent 回复；Redis 保存有空闲过期时间和消息数上限的 AgentScope `AgentState`。Redis 状态缺失时，服务端会用 MySQL 中最近的成功轮次恢复状态，再继续调用 Agent。
+MySQL 的 `turn` 表按轮保存问答，Redis 缓存近期原文。较早的成功轮次在滑出原文窗口时会进入滚动摘要，摘要和覆盖游标保存在 MySQL 会话表。Redis 过期或上轮未确认时，服务端从摘要游标之后恢复近期原文，再把摘要和本轮问题一起交给模型。
 
 ## 技术栈与能力
 
@@ -29,7 +29,7 @@ GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, INDEX, REFERENCES
 
 生产环境建议把应用运行账号和 Flyway 迁移账号分开，并通过部署环境的密钥管理注入密码。
 
-V4 迁移会增加请求绑定表和会话当前执行轮次字段，并调整请求键的数据库排序规则。请求绑定独立于执行尝试，即使模型调用失败，也会保留原请求对应的会话和提问摘要。升级时先完成迁移；线上部署需根据表大小评估 `ALTER TABLE` 的执行窗口。请求绑定表的留存应纳入部署的数据清理策略。
+V4 迁移会增加请求绑定表和会话当前执行轮次字段，并调整请求键的数据库排序规则。请求绑定独立于执行尝试，即使模型调用失败，也会保留原请求对应的会话和提问摘要。升级时先完成迁移；线上部署需根据表大小评估 `ALTER TABLE` 的执行窗口。请求绑定表的留存应纳入部署的数据清理策略。V5 给会话表加上滚动摘要、覆盖游标和失败冷却字段。已有会话从空摘要开始，后续按批次生成。
 
 ## 配置并启动
 
@@ -46,7 +46,10 @@ mvn spring-boot:run
 
 - `AGENT_STATE_TTL`：Redis 状态空闲过期时间，默认 `48h`；重新提问会续期。
 - `AGENT_MAX_HISTORY_MESSAGES`：Redis/恢复上下文的最大消息数，默认 `20`，必须是偶数以保留完整问答轮次。
-- MySQL 中的消息没有随 Redis 状态一起过期，因此刷新页面仍可读取历史；再次提问时，如果 Redis 已过期，服务端从 MySQL 取最近消息恢复短期上下文。
+- `AGENT_MAX_INPUT_TOKENS` 和 `AGENT_MAX_HISTORY_TOKENS` 分别限制模型输入和历史（含摘要）。系统提示和本轮问题优先。历史在完整问答边界裁剪，必要时用空历史发起请求。输入上限要按模型窗口留出输出空间。
+- `AGENT_MEMORY_SUMMARY_ENABLED` 默认开启新摘要生成。关闭后仍可使用已有摘要。默认每次合并最多 8 个成功轮次，摘要上限 512 token，等待最多 8 秒。通过 `AGENT_MEMORY_SUMMARY_BATCH_TURNS`、`AGENT_MEMORY_SUMMARY_MAX_TOKENS` 和 `AGENT_MEMORY_SUMMARY_TIMEOUT` 调整。
+- 摘要为空、被截断或压缩收益不足时保留上一版摘要。默认连续失败 3 次冷却 1 小时，可通过 `AGENT_MEMORY_SUMMARY_FAILURE_LIMIT` 和 `AGENT_MEMORY_SUMMARY_COOLDOWN` 调整。摘要使用同一个模型端点，其延迟计入本轮总时限。
+- 摘要是模型生成的历史线索，可能遗漏细节。MySQL 保留聊天记录，刷新页面仍可查看完整历史。
 - `AGENT_GENERATION_TIMEOUT`：一轮模型生成的总时限，默认 `2m`，必须短于会话锁最长持有时间。
 - `AGENT_SSE_HEARTBEAT_INTERVAL`：SSE 注释帧间隔，默认 `15s`，部署时应短于网关空闲超时。
 
@@ -72,11 +75,13 @@ POST /api/ask
     ↓
 绑定请求键并找回或创建会话，持有会话锁后登记本轮 RUNNING
     ↓
-检查 Redis AgentState 和上轮待提交标记
-    ├─ 状态可复用：不查 MySQL 历史
-    └─ 缺失或上轮未确认：读取 MySQL 最近成功轮次并恢复
+读取持久摘要，检查 Redis AgentState 和上轮待提交标记
+    ├─ 状态可复用：沿用 Redis 的近期问答
+    └─ 缺失或上轮未确认：读取摘要覆盖范围之后的成功轮次
     ↓
-发送 start；ReActAgent.streamEvents(...) 产生正文分片
+发送 start；旧轮次滑出窗口时尝试更新滚动摘要
+    ↓
+按本轮剩余预算注入摘要与近期原文，ReActAgent 产生正文分片
     ↓
 核对本轮提交资格；MySQL 写入回答并将轮次标为 SUCCEEDED
     ↓

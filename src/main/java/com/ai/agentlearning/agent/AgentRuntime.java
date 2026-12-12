@@ -2,6 +2,7 @@ package com.ai.agentlearning.agent;
 
 import com.ai.agentlearning.config.MemoryProperties;
 import com.ai.agentlearning.config.TokenBudgetProperties;
+import com.ai.agentlearning.token.TokenBudgetMiddleware;
 import com.ai.agentlearning.token.TokenCounter;
 import io.agentscope.core.ReActAgent;
 import io.agentscope.core.agent.RuntimeContext;
@@ -98,13 +99,17 @@ public class AgentRuntime {
      * @param userId    用户标识，用于隔离 AgentState 命名空间
      * @param sessionId 会话标识，同一标识的多次调用共享上下文
      * @param question  本轮用户提问
+     * @param summary   已持久化的较早对话摘要，仅注入本次推理输入
      * @return AgentScope 事件流；订阅后才会执行，终止时状态已由框架写回 stateStore
      */
-    public Flux<AgentEvent> streamEvents(String userId, String sessionId, String question) {
+    public Flux<AgentEvent> streamEvents(String userId, String sessionId, String question, String summary) {
         RuntimeContext context = RuntimeContext.builder()
                 .userId(userId)
                 .sessionId(sessionId)
                 .build();
+        if (summary != null) {
+            context.put(TokenBudgetMiddleware.CONVERSATION_SUMMARY, summary);
+        }
         return agent.streamEvents(question, context);
     }
 
@@ -181,7 +186,7 @@ public class AgentRuntime {
      *
      * <p>裁剪是典型的 read-modify-write：用 {@code getVersioned} 读、用 {@code saveIfVersion}
      * 写，中间不做任何阻塞操作。正常路径在会话锁内完成；锁失效时 CAS 会拒绝写入并上抛，
-     * 由调用方清除 Redis 状态、让下一轮从 MySQL 重建，而不是把别人的最新上下文裁掉。
+     * 调用方保留待提交标记，下一轮从 MySQL 重建。
      *
      * <p><b>放弃裁剪必须可观测</b>：放弃时分别按「token 预算不可满足」与「缺少 USER 边界」
      * 打 WARN 并递增 {@code agent.memory.compaction} 计数（{@code result} 标签区分）。
@@ -217,14 +222,14 @@ public class AgentRuntime {
 
         // 从第 toDrop 条之后找到第一条 USER 消息作为新起点，保证裁剪落在问答边界。
         // 若一路找不到（几乎不可能，除非状态被破坏），放弃裁剪而不是留下畸形上下文。
-        int newStart = firstUserAtOrAfter(context, toDrop);
-        if (newStart <= 0 || newStart >= context.size()) {
+        boolean dropAll = excessByTokens >= context.size() && isCompleteHistory(context);
+        int newStart = dropAll ? context.size() : firstUserAtOrAfter(context, toDrop);
+        if (!dropAll && (newStart <= 0 || newStart >= context.size())) {
             // 放弃裁剪不能静默：一旦静默，用户只会看到「每轮都被准入拒绝」而运维侧零信号。
             // 两种放弃原因必须分开计数与告警，处置方式完全不同，不能混成一个指标。
             if (toDrop >= context.size()) {
                 // token 预算不可满足：所有 USER 起点都放不下，说明最近一轮自身就超预算。
-                // 属预期行为（准入会以 retryable=false 确定性拒绝），但配置侧应保证
-                // max-history-tokens 大于单轮典型体积，否则裁剪形同虚设。
+                // 此时上下文也不是完整问答，保留原快照供故障诊断，由最终输入准入处理。
                 skippedTokenCounter.increment();
                 LOGGER.warn("历史 token 预算不可满足，放弃裁剪，userId={}, sessionId={}, messages={}, tokens={}, "
                                 + "maxHistoryTokens={}, excessByCount={}, excessByTokens={}",
@@ -266,7 +271,7 @@ public class AgentRuntime {
      * @param context 当前上下文消息列表
      * @param budget  历史 token 预算上限
      * @return 需要丢弃的消息条数（等于选用 USER 起点下标）；预算充足返回 0；
-     *         没有任何起点能满足预算时返回 {@code context.size()}，由调用方放弃裁剪并交给准入拒绝
+     *         没有任何起点能满足预算时返回 {@code context.size()}，表示完整历史需要全部移出
      */
     private int messagesToDropForTokenBudget(List<Msg> context, int budget) {
         if (tokenCounter.countMessages(context) <= budget) {
@@ -281,8 +286,7 @@ public class AgentRuntime {
                 return i;
             }
         }
-        // 所有候选起点都超预算（最近的问答本身就超长）：不裁成空上下文，
-        // 交给调用前准入中间件 fail-closed 拒绝并提示用户精简输入。
+        // 连最新的完整问答都超预算时，允许使用空历史。
         return context.size();
     }
 
@@ -303,6 +307,19 @@ public class AgentRuntime {
             }
         }
         return context.size();
+    }
+
+    private boolean isCompleteHistory(List<Msg> context) {
+        if (context.isEmpty() || context.size() % 2 != 0) {
+            return false;
+        }
+        for (int index = 0; index < context.size(); index += 2) {
+            if (context.get(index).getRole() != MsgRole.USER
+                    || context.get(index + 1).getRole() != MsgRole.ASSISTANT) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /** 同时删除 AgentScope 进程内快照和 Redis 中对应的会话状态。 */

@@ -159,13 +159,26 @@ public class TurnRepository extends BaseRepository<Turn> {
     }
 
     /** 查询最近完成的轮次，供 Redis 状态过期后恢复 Agent 上下文。 */
-    public List<Turn> findRecentSucceeded(String sessionId, int limit) {
-        return turnMapper.selectList(new LambdaQueryWrapper<Turn>()
-                .select(Turn::getUserMessage, Turn::getAnswer)
-                .eq(Turn::getSessionId, sessionId)
-                .eq(Turn::getStatus, "SUCCEEDED")
+    public List<Turn> findRecentSucceeded(String sessionId, long afterTurnId, int limit) {
+        return turnMapper.selectList(succeededAfter(sessionId, afterTurnId)
                 .orderByDesc(Turn::getId)
                 .last("LIMIT " + limit));
+    }
+
+    /** 从摘要游标起读取最早一批待压缩轮次，避免跳过尚未摘要的旧内容。 */
+    public List<Turn> findSummaryBatch(String sessionId, long afterTurnId, long throughTurnId, int limit) {
+        return turnMapper.selectList(succeededAfter(sessionId, afterTurnId)
+                .le(Turn::getId, throughTurnId)
+                .orderByAsc(Turn::getId)
+                .last("LIMIT " + limit));
+    }
+
+    private LambdaQueryWrapper<Turn> succeededAfter(String sessionId, long afterTurnId) {
+        return new LambdaQueryWrapper<Turn>()
+                .select(Turn::getId, Turn::getUserMessage, Turn::getAnswer)
+                .eq(Turn::getSessionId, sessionId)
+                .eq(Turn::getStatus, "SUCCEEDED")
+                .gt(Turn::getId, afterTurnId);
     }
 
     /** 分页查询已完成轮次；游标按数据库自增主键向更早记录移动。 */

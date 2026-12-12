@@ -2,6 +2,8 @@ package com.ai.agentlearning.service.impl;
 
 import com.ai.agentlearning.agent.AgentContextMessage;
 import com.ai.agentlearning.agent.AgentRuntime;
+import com.ai.agentlearning.agent.ConversationSummary;
+import com.ai.agentlearning.agent.RollingSummary;
 import com.ai.agentlearning.concurrency.RedisLockService;
 import com.ai.agentlearning.concurrency.SessionLock;
 import com.ai.agentlearning.config.ConcurrencyProperties;
@@ -110,6 +112,9 @@ public class ConversationServiceImpl implements ConversationService {
     /** 执行 Agent 调用及短期状态恢复、裁剪和删除。 */
     @Resource
     private AgentRuntime agentRuntime;
+    /** 对已完成轮次生成滚动摘要。 */
+    @Resource
+    private RollingSummary rollingSummary;
     /** 会话表数据访问层。 */
     @Resource
     private ConversationSessionRepository sessionRepository;
@@ -163,6 +168,7 @@ public class ConversationServiceImpl implements ConversationService {
         }
 
         boolean running = false;
+        ConversationSummary summary;
         try {
             // 绑定到抢锁之间会话可能被删除；进入临界区后必须再确认一次。
             if (!sessionRepository.existsByUser(FIXED_USER_ID, sessionId)) {
@@ -184,15 +190,8 @@ public class ConversationServiceImpl implements ConversationService {
             // 先标记待提交，再允许 AgentScope 写缓存。原标记仍在表示上轮未确认成功，
             // 即使缓存命中也要从 MySQL 恢复，只把 SUCCEEDED 轮次带给模型。
             boolean rebuild = lock.beginStateWrite(dirtyKey(sessionId), dirtyTtl());
-            agentRuntime.restoreState(FIXED_USER_ID, sessionId, rebuild, () -> loadRecentAgentContext(sessionId));
-            // 恢复之后必须再裁剪一次，理由有两条，缺一不可：
-            // ① rebuild 分支按【消息条数】从 MySQL 重建（loadRecentAgentContext），不受 token 预算约束，
-            //    产物可能直接超出 max-history-tokens；若不裁剪，下一轮会沿用这份超预算状态并必然被准入拒绝，
-            //    「拒绝 → 重建 → 更大 → 再拒绝」的死循环即使清掉了待提交标记也依然存在。
-            // ② 缓存命中分支同样需要：配置调小 max-history-tokens 后，Redis 里已有的状态不会被自愈，
-            //    只有每轮进入模型前裁一次才能收敛。
-            // 仍在同一把会话锁内执行，CAS 冲突概率与 restoreState 同级；正常路径下 toDrop<=0 直接返回，不写 Redis。
-            agentRuntime.compactHistory(FIXED_USER_ID, sessionId);
+            summary = sessionRepository.loadSummary(FIXED_USER_ID, sessionId);
+            restoreRecentState(sessionId, rebuild, summary);
         } catch (RuntimeException exception) {
             // 前置失败时响应头还没发出，异常继续上抛由 ApiExceptionHandler 转成 HTTP 错误码；
             // 这里负责把已经落库的 RUNNING 轮次收口，并立即释放锁——不能等租约到期。
@@ -208,7 +207,7 @@ public class ConversationServiceImpl implements ConversationService {
 
         return Flux.concat(
                 Flux.just(startChunk(sessionId)),
-                buildChunks(sessionId, turnId, request.question(), lock));
+                buildChunks(sessionId, turnId, request.question(), summary, lock));
     }
 
     /**
@@ -264,17 +263,30 @@ public class ConversationServiceImpl implements ConversationService {
      * @param sessionId 本轮会话标识
      * @param turnId    本轮轮次标识
      * @param question  本轮用户提问
+     * @param previousSummary 已持久化的会话摘要检查点
      * @param lock      本轮持有的会话锁
      * @return 前端可直接消费的事件流
      */
-    private Flux<StreamChunk> buildChunks(String sessionId, String turnId, String question, SessionLock lock) {
+    private Flux<StreamChunk> buildChunks(String sessionId, String turnId, String question,
+            ConversationSummary previousSummary, SessionLock lock) {
         AtomicBoolean committed = new AtomicBoolean();
         Mono<Void> deadline = Mono.delay(concurrencyProperties.generationTimeout())
                 .then(Mono.error(new TimeoutException("模型生成超时")));
         Mono<Void> leaseLost = lock.onLost()
                 .then(Mono.error(new SessionBusyException("本轮已失去会话锁，请重试")));
 
-        Flux<StreamChunk> answer = Flux.defer(() -> agentRuntime.streamEvents(FIXED_USER_ID, sessionId, question))
+        Flux<StreamChunk> answer = Mono.defer(() ->
+                        rollingSummary.refresh(FIXED_USER_ID, sessionId, turnId, previousSummary, lock))
+                .publishOn(Schedulers.boundedElastic())
+                .flatMapMany(summary -> {
+                    if (!lock.isOwner()) {
+                        return Flux.error(new SessionBusyException("本轮已失去会话锁，请重试"));
+                    }
+                    if (summary.throughTurnId() != previousSummary.throughTurnId()) {
+                        restoreRecentState(sessionId, true, summary);
+                    }
+                    return agentRuntime.streamEvents(FIXED_USER_ID, sessionId, question, summary.text());
+                })
                 .takeUntilOther(Mono.firstWithSignal(deadline, leaseLost))
                 // 收尾要做 JDBC 与 Redis，必须离开事件线程；预取 1 个避免背压堆积。
                 .publishOn(Schedulers.boundedElastic(), 1)
@@ -562,10 +574,17 @@ public class ConversationServiceImpl implements ConversationService {
         turnTransactionService.completeTurn(FIXED_USER_ID, sessionId, turnId, answer, lock);
     }
 
+    /** 把原文快照限制在摘要覆盖游标之后。摘要正文由推理中间件单独注入。 */
+    private void restoreRecentState(String sessionId, boolean rebuild, ConversationSummary summary) {
+        agentRuntime.restoreState(FIXED_USER_ID, sessionId, rebuild,
+                () -> loadRecentAgentContext(sessionId, summary.throughTurnId()));
+        agentRuntime.compactHistory(FIXED_USER_ID, sessionId);
+    }
+
     /** 读取最近已完成轮次并转换为 AgentScope 所需的用户、助手上下文消息。 */
-    private List<AgentContextMessage> loadRecentAgentContext(String sessionId) {
+    private List<AgentContextMessage> loadRecentAgentContext(String sessionId, long afterTurnId) {
         int maxTurns = Math.max(1, memoryProperties.maxHistoryMessages() / 2);
-        List<Turn> newestFirst = turnRepository.findRecentSucceeded(sessionId, maxTurns);
+        List<Turn> newestFirst = turnRepository.findRecentSucceeded(sessionId, afterTurnId, maxTurns);
         Collections.reverse(newestFirst);
         List<AgentContextMessage> messages = new ArrayList<>(newestFirst.size() * 2);
         for (Turn turn : newestFirst) {
