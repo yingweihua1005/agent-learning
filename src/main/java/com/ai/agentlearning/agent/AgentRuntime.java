@@ -1,6 +1,8 @@
 package com.ai.agentlearning.agent;
 
 import com.ai.agentlearning.config.MemoryProperties;
+import com.ai.agentlearning.config.TokenBudgetProperties;
+import com.ai.agentlearning.token.TokenCounter;
 import io.agentscope.core.ReActAgent;
 import io.agentscope.core.agent.RuntimeContext;
 import io.agentscope.core.event.AgentEvent;
@@ -10,15 +12,22 @@ import io.agentscope.core.state.AgentState;
 import io.agentscope.core.state.AgentStateStore;
 import io.agentscope.core.state.ConcurrentSessionModificationException;
 import io.agentscope.core.state.VersionedState;
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.MeterRegistry;
+import jakarta.annotation.PostConstruct;
 import jakarta.annotation.Resource;
 import java.util.List;
 import java.util.function.Supplier;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Flux;
 
 /** 封装 AgentScope 调用及短期 AgentState 的恢复、裁剪和清理。 */
 @Component
 public class AgentRuntime {
+
+    private static final Logger LOGGER = LoggerFactory.getLogger(AgentRuntime.class);
 
     /** AgentScope ReActAgent 单例；会话状态由 RuntimeContext 中的用户和会话标识隔离。 */
     @Resource
@@ -31,6 +40,43 @@ public class AgentRuntime {
     /** 短期记忆上下文长度配置。 */
     @Resource
     private MemoryProperties memoryProperties;
+
+    /** 输入 token 预算配置（裁剪目标与准入上限）。 */
+    @Resource
+    private TokenBudgetProperties tokenBudgetProperties;
+
+    /** token 计量器，用于按 token 裁剪历史。 */
+    @Resource
+    private TokenCounter tokenCounter;
+
+    /** 指标注册表；裁剪的成功与放弃都需要可观测，否则线上只能靠翻日志。 */
+    @Resource
+    private MeterRegistry meterRegistry;
+
+    /** 成功裁剪计数：丢弃了至少一条历史消息。 */
+    private Counter trimmedCounter;
+    /** 放弃裁剪计数（原因：token 预算不可满足，即最近一轮自身就超预算）。 */
+    private Counter skippedTokenCounter;
+    /** 放弃裁剪计数（原因：上下文里找不到可用的 USER 裁剪边界，属于上下文畸形）。 */
+    private Counter skippedBoundaryCounter;
+
+    /**
+     * 依赖注入完成后注册裁剪相关的 Counter。
+     *
+     * <p>放在 {@code @PostConstruct} 而不是字段声明处：counter 的注册依赖注入进来的
+     * {@code meterRegistry}，字段注入的赋值发生在本方法之前，这里可以安全使用。
+     * 写法与 {@code RedisLockService.init()} 保持一致。
+     */
+    @PostConstruct
+    public void init() {
+        // 三种结果用同一个指标名 + result 标签区分，便于在监控里一次拉全。
+        this.trimmedCounter = Counter.builder("agent.memory.compaction")
+                .tag("result", "trimmed").register(meterRegistry);
+        this.skippedTokenCounter = Counter.builder("agent.memory.compaction")
+                .tag("result", "skipped_token_unsatisfiable").register(meterRegistry);
+        this.skippedBoundaryCounter = Counter.builder("agent.memory.compaction")
+                .tag("result", "skipped_no_user_boundary").register(meterRegistry);
+    }
 
     /** AgentScope 主运行状态快照使用的标准键名。 */
     private static final String AGENT_STATE_NAME = "agent_state";
@@ -110,14 +156,37 @@ public class AgentRuntime {
     }
 
     /**
-     * 回复成功后裁剪较早的完整问答轮次，并保存有长度上限的短期状态。
+     * 裁剪较早的完整问答轮次，并保存受"消息数 + token"双重上限约束的短期状态。
      *
-     * <p>它控制的是 Redis 中保留给后续模型调用的短期上下文，确保 Redis 中的短期状态
-     * 不会无限增长，从而避免内存溢出和性能问题。
+     * <p><b>调用时机有两处</b>，缺一不可：
+     * <ol>
+     *   <li><b>每轮调用模型之前</b>（{@code restoreState} 之后）：rebuild 分支按消息条数从 MySQL
+     *       重建，不受 token 预算约束；不裁剪就会把一份超预算状态写进 Redis 并被标记为可复用，
+     *       下一轮必然被准入拒绝。同时这一处也让「配置调小 max-history-tokens」能自愈。</li>
+     *   <li><b>每轮提交成功之后</b>：把本轮新增的问答也纳入约束，防止状态无限增长。</li>
+     * </ol>
+     * 两处都在同一把会话锁内执行。
+     *
+     * <p>它控制的是 Redis 中保留给后续模型调用的短期上下文，确保短期状态不会无限增长。
+     * 裁剪由两个上限共同决定，取更严格者：
+     * <ul>
+     *   <li>{@code maxHistoryMessages}：消息条数上限，防止条数过多导致轮次元数据膨胀；</li>
+     *   <li>{@code maxHistoryTokens}：token 上限，防止"条数少但每条极长"撑爆输入预算
+     *       （这正是纯消息数裁剪的盲区）。</li>
+     * </ul>
+     * 任一上限未超都不裁剪；两个都超时，按更大刀的那个起点裁剪。
+     *
+     * <p><b>边界必须落在问答起点</b>：裁剪点取"待丢弃区间之后的第一条 USER 消息"，
+     * 保证不会把一轮问答从中间截断，留下没有提问的孤立回答或反之。
      *
      * <p>裁剪是典型的 read-modify-write：用 {@code getVersioned} 读、用 {@code saveIfVersion}
      * 写，中间不做任何阻塞操作。正常路径在会话锁内完成；锁失效时 CAS 会拒绝写入并上抛，
      * 由调用方清除 Redis 状态、让下一轮从 MySQL 重建，而不是把别人的最新上下文裁掉。
+     *
+     * <p><b>放弃裁剪必须可观测</b>：放弃时分别按「token 预算不可满足」与「缺少 USER 边界」
+     * 打 WARN 并递增 {@code agent.memory.compaction} 计数（{@code result} 标签区分）。
+     * 两种原因处置方式不同——前者属预期、应调配置，后者属状态畸形、需要排查——
+     * 因此不能合并成一个指标，也不能静默。
      *
      * @param userId    用户标识
      * @param sessionId 会话标识
@@ -132,20 +201,45 @@ public class AgentRuntime {
         }
         AgentState state = versioned.value();
         List<Msg> context = state.contextMutable();
-        int excess = context.size() - memoryProperties.maxHistoryMessages();
-        if (excess <= 0) {
+
+        // 上限一：消息条数。超出的条数记为需要丢弃的消息数。
+        int excessByCount = Math.max(0, context.size() - memoryProperties.maxHistoryMessages());
+        // 上限二：token。预算关闭时按 0 处理，等价于只保留消息数约束，便于灰度对照。
+        int excessByTokens = 0;
+        if (tokenBudgetProperties.enabled()) {
+            excessByTokens = messagesToDropForTokenBudget(context, tokenBudgetProperties.maxHistoryTokens());
+        }
+        // 两个约束取更严格者（丢弃更多消息的那个）。都没超则直接返回。
+        int toDrop = Math.max(excessByCount, excessByTokens);
+        if (toDrop <= 0) {
             return;
         }
-        // 从第 excess 条消息开始向后找到第一条 USER 消息，保证裁剪边界落在「一问一答」的起点，
-        // 不会把一轮问答从中间截断。
-        int firstUser = excess;
-        while (firstUser < context.size() && context.get(firstUser).getRole() != MsgRole.USER) {
-            firstUser++;
-        }
-        if (firstUser <= 0 || firstUser >= context.size()) {
+
+        // 从第 toDrop 条之后找到第一条 USER 消息作为新起点，保证裁剪落在问答边界。
+        // 若一路找不到（几乎不可能，除非状态被破坏），放弃裁剪而不是留下畸形上下文。
+        int newStart = firstUserAtOrAfter(context, toDrop);
+        if (newStart <= 0 || newStart >= context.size()) {
+            // 放弃裁剪不能静默：一旦静默，用户只会看到「每轮都被准入拒绝」而运维侧零信号。
+            // 两种放弃原因必须分开计数与告警，处置方式完全不同，不能混成一个指标。
+            if (toDrop >= context.size()) {
+                // token 预算不可满足：所有 USER 起点都放不下，说明最近一轮自身就超预算。
+                // 属预期行为（准入会以 retryable=false 确定性拒绝），但配置侧应保证
+                // max-history-tokens 大于单轮典型体积，否则裁剪形同虚设。
+                skippedTokenCounter.increment();
+                LOGGER.warn("历史 token 预算不可满足，放弃裁剪，userId={}, sessionId={}, messages={}, tokens={}, "
+                                + "maxHistoryTokens={}, excessByCount={}, excessByTokens={}",
+                        userId, sessionId, context.size(), tokenCounter.countMessages(context),
+                        tokenBudgetProperties.maxHistoryTokens(), excessByCount, excessByTokens);
+            } else {
+                // 找不到 USER 起点：上下文里没有可用的问答边界，属于状态畸形，需要告警排查。
+                skippedBoundaryCounter.increment();
+                LOGGER.warn("上下文缺少可用的 USER 裁剪边界，放弃裁剪，userId={}, sessionId={}, messages={}, "
+                                + "toDrop={}, excessByCount={}, excessByTokens={}",
+                        userId, sessionId, context.size(), toDrop, excessByCount, excessByTokens);
+            }
             return;
         }
-        context.subList(0, firstUser).clear();
+        context.subList(0, newStart).clear();
         long newVersion = agentStateStore.saveIfVersion(
                 userId, sessionId, AGENT_STATE_NAME, state, versioned.version());
         if (newVersion == AgentStateStore.UNVERSIONED) {
@@ -153,6 +247,62 @@ public class AgentRuntime {
                     userId, sessionId, AGENT_STATE_NAME, versioned.version());
         }
         agent.clearStateCache(userId, sessionId);
+        // 只有真正写回成功才计数：CAS 失败会抛异常，不会走到这里。
+        trimmedCounter.increment();
+        LOGGER.debug("短期记忆裁剪完成，userId={}, sessionId={}, dropped={}, remaining={}",
+                userId, sessionId, newStart, context.size());
+    }
+
+    /**
+     * 计算为把历史 token 压到预算内，需要从头部丢弃多少条消息。
+     *
+     * <p>以 USER 消息为"问答轮"的起点，逐个把 USER 下标当作候选裁剪点，找到<b>最早</b>的、
+     * 使得到末尾的后缀 token 不超过预算的下标——这样能在预算内保住最多最近历史。
+     * 起点落在 USER 上，保证不会把一轮问答从中间截断（不会出现"有答无问"的畸形上下文）。
+     *
+     * <p>token 口径与准入中间件共用同一个 {@link TokenCounter}，确保裁剪与准入用同一把尺子：
+     * 裁剪的目标就是让下一轮的整包输入尽量落在准入上限内。
+     *
+     * @param context 当前上下文消息列表
+     * @param budget  历史 token 预算上限
+     * @return 需要丢弃的消息条数（等于选用 USER 起点下标）；预算充足返回 0；
+     *         没有任何起点能满足预算时返回 {@code context.size()}，由调用方放弃裁剪并交给准入拒绝
+     */
+    private int messagesToDropForTokenBudget(List<Msg> context, int budget) {
+        if (tokenCounter.countMessages(context) <= budget) {
+            return 0;
+        }
+        for (int i = 0; i < context.size(); i++) {
+            if (context.get(i).getRole() != MsgRole.USER) {
+                continue;
+            }
+            // 只需判断这一个 USER 起点到末尾的后缀是否进预算。
+            if (tokenCounter.countMessages(context.subList(i, context.size())) <= budget) {
+                return i;
+            }
+        }
+        // 所有候选起点都超预算（最近的问答本身就超长）：不裁成空上下文，
+        // 交给调用前准入中间件 fail-closed 拒绝并提示用户精简输入。
+        return context.size();
+    }
+
+    /**
+     * 找到下标 {@code from} 处或其后第一条 USER 消息的下标。
+     *
+     * <p>问答历史按 USER、ASSISTANT 交替排列，裁剪点必须落在 USER 消息上，
+     * 否则会把一轮问答从中间截断，留下"有答无问"的畸形上下文误导模型。
+     *
+     * @param context 上下文消息列表
+     * @param from    起始下标
+     * @return USER 消息下标；找不到时返回 context.size()
+     */
+    private int firstUserAtOrAfter(List<Msg> context, int from) {
+        for (int i = Math.max(0, from); i < context.size(); i++) {
+            if (context.get(i).getRole() == MsgRole.USER) {
+                return i;
+            }
+        }
+        return context.size();
     }
 
     /** 同时删除 AgentScope 进程内快照和 Redis 中对应的会话状态。 */

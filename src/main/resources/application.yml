@@ -28,6 +28,19 @@ agent:
     api-key: ${AGENT_MODEL_API_KEY}
     model: ${AGENT_MODEL_NAME}
     max-completion-tokens: 1024
+  token-budget:
+    # 输入 token 预算总开关；关闭后计数与准入均不生效，便于灰度对照。
+    enabled: ${AGENT_TOKEN_BUDGET_ENABLED:true}
+    # 整包输入（system+历史+本轮问题+工具）的 token 硬上限，超过则 fail-closed 拒绝调用。
+    # 默认 32000 是保守值：务必按 AGENT_MODEL_NAME 所指模型的实际上下文窗口调整，
+    # 并为输出预留空间（本例输出上限 1024）。
+    max-input-tokens: ${AGENT_MAX_INPUT_TOKENS:32000}
+    # 每轮成功后，Redis 中的会话历史裁剪到该 token 上限以内；必须小于 max-input-tokens，
+    # 差额留给 system prompt、工具定义、本轮问题和输出预留。
+    max-history-tokens: ${AGENT_MAX_HISTORY_TOKENS:24000}
+    # tiktoken 编码名，须与模型匹配：GPT-4o 系用 o200k_base，GPT-3.5/4 用 cl100k_base。
+    # 国产模型若字典不同需换对应编码；无精确字典时选相近编码会偏高估（安全方向）。
+    encoding: ${AGENT_TOKEN_ENCODING:cl100k_base}
   memory:
     redis-url: ${AGENT_REDIS_URL:redis://localhost:6379}
     state-ttl: ${AGENT_STATE_TTL:48h}

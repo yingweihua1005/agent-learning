@@ -17,6 +17,7 @@ import com.ai.agentlearning.exception.ConversationNotFoundException;
 import com.ai.agentlearning.exception.LockUnavailableException;
 import com.ai.agentlearning.exception.RequestConflictException;
 import com.ai.agentlearning.exception.SessionBusyException;
+import com.ai.agentlearning.exception.TokenBudgetExceededException;
 import com.ai.agentlearning.repository.ConversationSessionRepository;
 import com.ai.agentlearning.repository.TurnRepository;
 import com.ai.agentlearning.service.ConversationService;
@@ -74,6 +75,17 @@ import reactor.core.scheduler.Schedulers;
  * 只有 MySQL 提交和缓存裁剪都成功才清除。标记仍在说明上一轮没有确认提交成功
  * （进程崩溃、提交失败、客户端断开），下一轮即使 Redis 命中也必须从 MySQL 已完成轮次重建，
  * 避免把半轮脏上下文带给模型。
+ *
+ * <p><b>标记只在「本轮确认提交成功」时清除</b>，失败与取消一律保留：AgentScope 的
+ * {@code saveStateAfterCallFailure} 在调用失败时<b>仍会</b>执行 {@code saveStateToSession}，
+ * 把已追加本轮提问的半轮状态写进 Redis（E2E 实测：token 准入拒绝后版本号递增、
+ * context 末尾留下没有回答的 USER 消息）。因此「模型是否被调用」「是否观察到事件」都不能作为
+ * 「Redis 是否被写脏」的判据，标记必须留给下一轮从 MySQL 重建。
+ *
+ * <p><b>重建路径必须再裁剪一次</b>（见 {@code askStream} 中 {@code restoreState} 之后的
+ * {@code compactHistory}）：重建按消息条数从 MySQL 取数，不受 token 预算约束，
+ * 产物可能直接超出 {@code max-history-tokens}；不裁剪就会形成
+ * 「拒绝 → 重建 → 更大 → 再拒绝」的自我强化。这才是解除死循环的真正修复点。
  *
  * <p><b>事务边界不在本类</b>：需要多表原子性的写操作放在 {@link TurnTransactionService}
  * 的实现类里用 {@code @Transactional} 声明。本类注入该接口并通过代理调用，
@@ -173,6 +185,14 @@ public class ConversationServiceImpl implements ConversationService {
             // 即使缓存命中也要从 MySQL 恢复，只把 SUCCEEDED 轮次带给模型。
             boolean rebuild = lock.beginStateWrite(dirtyKey(sessionId), dirtyTtl());
             agentRuntime.restoreState(FIXED_USER_ID, sessionId, rebuild, () -> loadRecentAgentContext(sessionId));
+            // 恢复之后必须再裁剪一次，理由有两条，缺一不可：
+            // ① rebuild 分支按【消息条数】从 MySQL 重建（loadRecentAgentContext），不受 token 预算约束，
+            //    产物可能直接超出 max-history-tokens；若不裁剪，下一轮会沿用这份超预算状态并必然被准入拒绝，
+            //    「拒绝 → 重建 → 更大 → 再拒绝」的死循环即使清掉了待提交标记也依然存在。
+            // ② 缓存命中分支同样需要：配置调小 max-history-tokens 后，Redis 里已有的状态不会被自愈，
+            //    只有每轮进入模型前裁一次才能收敛。
+            // 仍在同一把会话锁内执行，CAS 冲突概率与 restoreState 同级；正常路径下 toDrop<=0 直接返回，不写 Redis。
+            agentRuntime.compactHistory(FIXED_USER_ID, sessionId);
         } catch (RuntimeException exception) {
             // 前置失败时响应头还没发出，异常继续上抛由 ApiExceptionHandler 转成 HTTP 错误码；
             // 这里负责把已经落库的 RUNNING 轮次收口，并立即释放锁——不能等租约到期。
@@ -272,6 +292,10 @@ public class ConversationServiceImpl implements ConversationService {
                     markTurnInterrupted(sessionId, turnId, "客户端断开");
                 })
                 // 锁必须在最外层释放：doFinally 覆盖完成、错误、取消三种终止信号。
+                // 这里【不】清除待提交标记：AgentScope 的 saveStateAfterCallFailure 在调用失败时
+                // 仍会执行 saveStateToSession，把已追加本轮提问的半轮状态写进 Redis（实测版本号递增、
+                // context 末尾留下没有回答的 USER 消息）。因此「有没有观察到事件」不能作为
+                // 「Redis 是否被写脏」的判据，token 准入拒绝同样会污染状态，必须留给下一轮重建。
                 .doFinally(signal -> {
                     LOGGER.debug("释放会话锁，sessionId={}, turnId={}, signal={}", sessionId, turnId, signal);
                     lock.release();
@@ -382,7 +406,9 @@ public class ConversationServiceImpl implements ConversationService {
                 || error instanceof SessionBusyException;
         boolean timedOut = error instanceof TimeoutException;
         boolean unavailable = error instanceof LockUnavailableException;
-        String reason = conflict ? "会话状态已变化，请重试"
+        boolean tokenExceeded = error instanceof TokenBudgetExceededException;
+        String reason = tokenExceeded ? error.getMessage()
+                : conflict ? "会话状态已变化，请重试"
                 : timedOut ? "生成超时，请重试"
                 : unavailable ? "会话服务暂时不可用，请稍后重试"
                 : "生成失败，请稍后重试";
@@ -390,6 +416,8 @@ public class ConversationServiceImpl implements ConversationService {
                 sessionId, turnId, error.getClass().getSimpleName());
         markTurnFailed(sessionId, turnId, reason);
         // 只回脱敏文案：原始异常可能含模型服务地址或密钥片段。
+        // token 超限是确定性的——同一输入重试必然再次超限，因此 retryable=false，
+        // 引导用户精简输入或开新会话，而不是盲目重试。
         return new StreamChunk("error",
                 Map.of("message", reason, "retryable", conflict || timedOut || unavailable));
     }

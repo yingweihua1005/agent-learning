@@ -5,6 +5,7 @@ import io.agentscope.core.model.GenerateOptions;
 import io.agentscope.core.state.AgentStateStore;
 import io.agentscope.core.state.ConflictPolicy;
 import io.agentscope.extensions.model.openai.OpenAIChatModel;
+import com.ai.agentlearning.token.TokenBudgetMiddleware;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
@@ -43,7 +44,8 @@ public class AgentConfiguration {
      * 引擎由请求共享；每次调用通过 RuntimeContext 选择对应的对话状态。
      */
     @Bean
-    ReActAgent agent(OpenAIChatModel chatModel, AgentStateStore agentStateStore) {
+    ReActAgent agent(OpenAIChatModel chatModel, AgentStateStore agentStateStore,
+            TokenBudgetMiddleware tokenBudgetMiddleware) {
         return ReActAgent.builder()
                 .name("learning-agent")
                 .sysPrompt("你是一个简洁、准确的问答助手。")
@@ -59,6 +61,10 @@ public class AgentConfiguration {
                 // 选用 FAIL 而非 APPEND_MERGE：合并策略一旦有 bug，产生的脏上下文会污染
                 // 后续所有轮次且难以排查；快速失败比静默合并更符合工业级做法。
                 .conflictPolicy(ConflictPolicy.FAIL)
+                // 挂载输入 token 预算准入：AgentScope 在调用模型前组装好完整输入后回调 onReasoning，
+                // 中间件在其中精确计数，超限则 fail-closed 拒绝调用（见 TokenBudgetMiddleware）。
+                // 这是短期记忆"按消息数裁剪"之外、覆盖 system/本轮问题/工具定义的最后一道防线。
+                .middleware(tokenBudgetMiddleware)
                 .build();
     }
 }

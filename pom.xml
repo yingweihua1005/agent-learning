@@ -85,6 +85,25 @@
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-actuator</artifactId>
         </dependency>
+        <!-- tiktoken 的 Java 实现：在调用模型【前】精确计数输入 token，用于短期记忆的 token 预算准入。
+             注意：AgentScope SDK 的 ChatUsage 是调用【后】统计，无法用于前置准入，故必须显式引入。 -->
+        <dependency>
+            <groupId>com.knuddels</groupId>
+            <artifactId>jtokkit</artifactId>
+            <version>1.1.0</version>
+        </dependency>
+        <!-- 单元测试：token 计数精度、按 token 裁剪边界、预算准入逻辑都需要可回归的测试网。 -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-test</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <!-- Reactor 的 StepVerifier：流式断言中间件 fail-closed 行为（超限不调用 next）。 -->
+        <dependency>
+            <groupId>io.projectreactor</groupId>
+            <artifactId>reactor-test</artifactId>
+            <scope>test</scope>
+        </dependency>
     </dependencies>
 
     <build>

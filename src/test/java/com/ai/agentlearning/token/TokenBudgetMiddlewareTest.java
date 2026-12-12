@@ -1,0 +1,117 @@
+package com.ai.agentlearning.token;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import com.ai.agentlearning.config.TokenBudgetProperties;
+import com.ai.agentlearning.exception.TokenBudgetExceededException;
+import io.agentscope.core.agent.Agent;
+import io.agentscope.core.agent.RuntimeContext;
+import io.agentscope.core.event.AgentEvent;
+import io.agentscope.core.middleware.ReasoningInput;
+import java.util.List;
+import java.util.function.Function;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import reactor.core.publisher.Flux;
+import reactor.test.StepVerifier;
+
+/**
+ * {@link TokenBudgetMiddleware} 单元测试：核心验证 fail-closed 语义——超限时绝不调用 next，
+ * 也不把超限输入发给模型；未超限时必须原样透传。这是 token 预算能否真正生效的关键。
+ */
+@SuppressWarnings("unchecked")
+class TokenBudgetMiddlewareTest {
+
+    /** 被测中间件，依赖用 Mockito 注入。 */
+    private TokenBudgetMiddleware middleware;
+
+    /** mock 计量器，控制计数返回值以构造超限/未超限场景。 */
+    private TokenCounter counter;
+
+    /** mock 配置，控制上限与开关。 */
+    private TokenBudgetProperties properties;
+
+    /** mock 调用链下一个处理器，用 verify 确认是否被调用。 */
+    private Function<ReasoningInput, Flux<AgentEvent>> next;
+
+    /** 每个测试前重建 mock 并注入被测对象。 */
+    @BeforeEach
+    void setUp() throws Exception {
+        middleware = new TokenBudgetMiddleware();
+        counter = mock(TokenCounter.class);
+        properties = mock(TokenBudgetProperties.class);
+        next = mock(Function.class);
+        setField("tokenCounter", counter);
+        setField("properties", properties);
+
+        when(properties.enabled()).thenReturn(true);
+        when(properties.maxInputTokens()).thenReturn(100);
+        when(counter.countMessages(any())).thenReturn(50);
+        when(counter.countTools(any())).thenReturn(0);
+        when(next.apply(any())).thenReturn(Flux.empty());
+    }
+
+    /** 用反射把 mock 注入中间件的私有 @Resource 字段。 */
+    private void setField(String name, Object value) throws Exception {
+        var field = TokenBudgetMiddleware.class.getDeclaredField(name);
+        field.setAccessible(true);
+        field.set(middleware, value);
+    }
+
+    /** 未超限时必须调用 next，且不产生错误。 */
+    @Test
+    @DisplayName("未超限透传给 next")
+    void passesThroughWhenWithinBudget() {
+        ReasoningInput input = new ReasoningInput(List.of(), List.of(), null);
+        Flux<AgentEvent> result = middleware.onReasoning(mock(Agent.class),
+                mock(RuntimeContext.class), input, next);
+
+        StepVerifier.create(result).verifyComplete();
+        verify(next).apply(input);
+    }
+
+    /** 超限时返回错误流（TokenBudgetExceededException），且绝不调用 next。 */
+    @Test
+    @DisplayName("超限时 fail-closed 不调用 next")
+    void rejectsAndSkipsNextWhenOverBudget() {
+        when(counter.countMessages(any())).thenReturn(150);
+        ReasoningInput input = new ReasoningInput(List.of(), List.of(), null);
+
+        Flux<AgentEvent> result = middleware.onReasoning(mock(Agent.class),
+                mock(RuntimeContext.class), input, next);
+
+        StepVerifier.create(result)
+                .expectErrorSatisfies(error -> {
+                    assertThrows(TokenBudgetExceededException.class, () -> {
+                        throw error;
+                    });
+                    TokenBudgetExceededException ex = (TokenBudgetExceededException) error;
+                    assertEquals(150, ex.actualTokens());
+                    assertEquals(100, ex.limitTokens());
+                })
+                .verify();
+        verify(next, never()).apply(any());
+    }
+
+    /** 预算关闭时完全透传，即使"计数超限"也不拦截——用于灰度对照。 */
+    @Test
+    @DisplayName("关闭预算时透传")
+    void passesThroughWhenDisabled() throws Exception {
+        when(properties.enabled()).thenReturn(false);
+        when(counter.countMessages(any())).thenReturn(9999);
+        ReasoningInput input = new ReasoningInput(List.of(), List.of(), null);
+
+        Flux<AgentEvent> result = middleware.onReasoning(mock(Agent.class),
+                mock(RuntimeContext.class), input, next);
+
+        StepVerifier.create(result).verifyComplete();
+        verify(next).apply(input);
+    }
+}

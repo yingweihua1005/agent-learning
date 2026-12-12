@@ -1,0 +1,448 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>短期记忆方案对比：三工程横向评测 v2 · 2026-12-12</title>
+<style>
+  :root{
+    --bg:#f5f6f8; --card:#ffffff; --ink:#1f2430; --sub:#565d6b; --line:#e4e7ec;
+    --blue-bg:#E6F1FB; --blue-line:#185FA5; --blue-ink:#0C447C;
+    --teal-bg:#E1F5EE; --teal-line:#0F6E56; --teal-ink:#085041;
+    --amber-bg:#FAEEDA; --amber-line:#854F0B; --amber-ink:#633806;
+    --red-bg:#FBE9E7; --red-line:#A32D2D; --red-ink:#791F1F;
+    --grey-bg:#F2F3F5; --purple-bg:#EEF2FB; --purple-line:#5A5FA5; --purple-ink:#3A3F80;
+  }
+  *{box-sizing:border-box;}
+  body{margin:0;background:var(--bg);color:var(--ink);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;
+    line-height:1.72;font-size:15px;}
+  .wrap{max-width:1180px;margin:0 auto;padding:36px 26px 80px;}
+  h1{font-size:27px;line-height:1.3;margin:0 0 8px;color:var(--blue-ink);}
+  h2{font-size:21px;margin:46px 0 14px;padding-left:12px;border-left:4px solid var(--blue-line);color:var(--blue-ink);}
+  h3{font-size:16px;margin:26px 0 10px;color:var(--teal-ink);}
+  p{margin:10px 0;}
+  .meta{color:var(--sub);font-size:13px;margin-bottom:24px;}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:20px 22px;margin:16px 0;
+    box-shadow:0 1px 2px rgba(16,24,40,.03);}
+  .lead{background:var(--blue-bg);border:1px solid var(--blue-line);border-radius:12px;padding:18px 22px;margin:18px 0;}
+  .lead b{color:var(--blue-ink);}
+  .winner{background:var(--teal-bg);border:1px solid var(--teal-line);border-radius:12px;padding:18px 22px;margin:18px 0;}
+  .winner b{color:var(--teal-ink);}
+  table{width:100%;border-collapse:collapse;margin:14px 0;font-size:13.2px;background:var(--card);}
+  th,td{border:1px solid var(--line);padding:9px 11px;text-align:left;vertical-align:top;}
+  th{background:var(--blue-bg);color:var(--blue-ink);font-weight:600;}
+  tr:nth-child(even) td{background:#fafbfc;}
+  code{background:var(--grey-bg);border:1px solid var(--line);border-radius:5px;padding:1px 5px;font-size:12.3px;
+    font-family:"SF Mono",Menlo,Consolas,monospace;color:var(--blue-ink);}
+  .tag{display:inline-block;border-radius:20px;padding:2px 10px;font-size:12px;font-weight:600;margin:2px 3px 2px 0;}
+  .t-blue{background:var(--blue-bg);color:var(--blue-ink);}
+  .t-teal{background:var(--teal-bg);color:var(--teal-ink);}
+  .t-amber{background:var(--amber-bg);color:var(--amber-ink);}
+  .t-red{background:var(--red-bg);color:var(--red-ink);}
+  .t-grey{background:var(--grey-bg);color:var(--sub);}
+  .t-new{background:#EAF6EC;color:#1E6B34;}
+  .callout{border-radius:10px;padding:14px 18px;margin:14px 0;border:1px solid;}
+  .c-blue{background:var(--blue-bg);border-color:var(--blue-line);}
+  .c-teal{background:var(--teal-bg);border-color:var(--teal-line);}
+  .c-amber{background:var(--amber-bg);border-color:var(--amber-line);}
+  .c-red{background:var(--red-bg);border-color:var(--red-line);}
+  .callout .h{font-weight:700;margin-bottom:4px;}
+  .c-blue .h{color:var(--blue-ink);} .c-teal .h{color:var(--teal-ink);}
+  .c-amber .h{color:var(--amber-ink);} .c-red .h{color:var(--red-ink);}
+  ul,ol{margin:8px 0 8px 4px;padding-left:22px;}
+  li{margin:5px 0;}
+  .path{font-family:"SF Mono",Menlo,Consolas,monospace;font-size:12px;color:var(--sub);}
+  .yes{color:var(--teal-line);font-weight:700;} .no{color:var(--red-line);font-weight:700;} .part{color:var(--amber-line);font-weight:700;}
+  .score{font-size:13px;color:var(--sub);}
+  .grid2{display:grid;grid-template-columns:1fr 1fr;gap:16px;}
+  @media(max-width:820px){.grid2{grid-template-columns:1fr;}}
+  svg text{font-family:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;}
+  .foot{margin-top:50px;padding-top:18px;border-top:1px solid var(--line);color:var(--sub);font-size:12.5px;}
+  .h-a{background:var(--blue-bg) !important;color:var(--blue-ink) !important;}
+  .h-b{background:var(--teal-bg) !important;color:var(--teal-ink) !important;}
+  .h-c{background:var(--purple-bg) !important;color:var(--purple-ink) !important;}
+  pre{margin:0;font-size:12.3px;color:var(--ink);font-family:"SF Mono",Menlo,Consolas,monospace;line-height:1.6;}
+  .delta-up{color:#1E6B34;font-weight:700;}
+  .delta-down{color:var(--red-line);font-weight:700;}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <h1>短期记忆方案对比：三工程横向评测 <span style="font-size:17px;color:var(--sub);font-weight:400">v2 · 结论全部重检</span></h1>
+  <div class="meta">
+    调研日期 2026-12-12 13:30　·　范围：ai-cs-platform / customer-service-agent / agent-learning　·　评价口径：商用级 / 工业级 / 主流成熟，不因工程定位或量级降级<br>
+    <b>本版与 v1 的关系</b>：v1 生成于 10:34，此后 <b>ai-cs-platform 12:11 提交 e3b3946（+1274/−54）</b>、<b>agent-learning 上午新增 token 预算能力（未提交）</b>。v1 对 ai-cs 的四条弱项断言<b>已被全部推翻</b>，本版逐条重核，并新增 agent-learning 的真实 E2E 验证。
+  </div>
+
+  <div class="winner">
+    <b>总览结论（先给答案）：</b>排名未变，<b>ai-cs-platform 仍领先（8.3/10）</b>，<b>customer-service-agent 居中（6.6/10）</b>，<b>agent-learning 升至 5.6/10</b>（v1 为 4.6，<span class="delta-up">+1.0</span>）。<br>
+    但<b>结论的内涵变了三处</b>：① ai-cs 已不是「压缩强、状态韧性弱」——它今天补齐了冷启动恢复、租约续期、状态空闲 TTL，v1 说的三项状态短板全部消失；② agent-learning 的<b>调用前整包输入 token 精确计数 + fail-closed 准入是三工程里唯一的</b>，这是真实增量；③ agent-learning 今天的新增能力曾暴露一条<b>会让会话卡死的重建放大缺陷</b>（详见 §5），<b>已于 2026-12-12 14:10 修复并做单实例 + 双实例复验</b>。
+  </div>
+
+  <div class="callout c-red" style="margin-top:14px">
+    <div class="h">本版最重要的发现：agent-learning 存在可复现的会话死循环</div>
+    <p style="margin:4px 0">上午新增的 token 准入与昨天移植的 dirty 标记叠加，曾产生一条<b>「拒绝 → 重建出更大上下文 → 更超限 → 再拒绝」</b>的锁死路径。实测复现：同一会话第 5 轮 295 token 被拒、第 6 轮 453 token 再被拒，用户无法在该会话继续对话。该缺陷<b>已于 2026-12-12 14:10 修复并复验</b>（重建后强制裁剪，单实例与双实例 E2E 均通过；详见 §5.1）。</p>
+  </div>
+
+  <h2>0. 口径：先把「短期记忆」定义清楚</h2>
+  <div class="callout c-blue">
+    <div class="h">本报告口径：短期记忆 = 会话级上下文管理</div>
+    <p style="margin:4px 0">指<b>单个会话内</b>、供模型当轮推理使用的上下文，核心是「如何记住上一轮、如何不让上下文爆炸、如何在多实例下延续」。它<b>不等于</b>长期记忆（跨会话的用户事实），也<b>不等于</b>输入安全守卫。</p>
+  </div>
+  <table>
+    <thead><tr><th style="width:150px">概念</th><th style="width:180px">归属子系统</th><th>做什么 / 触发时机</th><th>产物与去向</th></tr></thead>
+    <tbody>
+      <tr><td><b>短期记忆 / 上下文压缩</b></td><td>会话上下文管理（本报告主题）</td><td>对话中、token/消息数超阈值时，把旧历史压成摘要或裁剪；原文被替换/移出</td><td>压缩后的 context 留在 AgentState（Redis），供后续轮次读取</td></tr>
+      <tr><td><b>输入 token 预算准入</b></td><td>短期记忆的<b>最后一道闸</b>（本报告新增维度）</td><td>调用模型<b>前</b>对已组装好的整包输入计数，超限则拒绝调用</td><td>不产生模型调用；返回错误事件或 413</td></tr>
+      <tr><td><b>token 用量配额</b></td><td>计费与防滥用（非记忆）</td><td>按<b>累计用量</b>判断用户当日额度是否耗尽</td><td>放行/拒绝；与单轮输入体积无关</td></tr>
+      <tr><td><b>会话蒸馏</b></td><td>长期记忆</td><td>会话结束后只读提取 0~3 条稳定事实；原文不改写</td><td>写入长期记忆表，跨会话召回</td></tr>
+      <tr><td><b>输入守卫 / 意图识别</b></td><td>安全与路由（非记忆）</td><td>每轮对输入做注入检测、意图分类；不使用会话历史做压缩</td><td>放行/拦截/路由决策，不进入长期上下文</td></tr>
+    </tbody>
+  </table>
+  <div class="callout c-amber">
+    <div class="h">本版新增一条关键区分：输入 token 预算 ≠ token 用量配额</div>
+    <p style="margin:4px 0">v1 把「输入 token 预算」和「token 治理」混在一个维度里，导致 ai-cs 的三层账本与 agent-learning 的准入中间件被当成同类能力比较。实际两者<b>量纲完全不同</b>：ai-cs 管的是<b>「今天一共用了多少」</b>（累计用量，防滥用/计费），agent-learning 管的是<b>「这一轮要发多少」</b>（单轮体积，防爆窗/省钱）。本版拆成两个独立维度。</p>
+  </div>
+
+  <h2>1. 三工程当前实现还原</h2>
+
+  <h3>1.1 ai-cs-platform：压缩守卫 + 熔断 + <span class="tag t-new">今日新增</span>冷启动恢复 / 租约续期 / 状态 TTL</h3>
+  <p>短期记忆主干不变：框架 <code>CompactionConfig</code> 触发 + 自研 <code>GuardedCompactionMiddleware</code> 守卫。默认 <code>triggerTokens=32000 / keepTokens=8000</code>，给 SDK 传「常规永不触发」配置，常规压缩由守卫（order=2）独占。</p>
+  <div class="card" style="background:var(--grey-bg);">
+<pre>每轮推理前 onReasoning（order=2）
+  → G3 前置：Redis 连续失败计数 ≥ 3 → 跳过本轮压缩（不阻断对话）
+  → 拆出 system 消息 → 调 SDK ConversationCompactor.compactIfNeeded()
+       ├─ Optional.empty（未触发）→ 原样放行
+       ├─ 异常 → onErrorResume：不提交 + 失败计数+1 + 原样放行
+       └─ 返回 compacted → 三道守卫：
+            G1 摘要非空且非 SDK 占位串
+            G2 压后 token &lt; 原 ×(1−0.30)
+            G3 已在入口检查
+          → 全过才「唯一提交点」clear+addAll 到 AgentState + 失败计数清零
+          → 任一不过：不提交（原文从未被改）+ WARN + 失败计数+1</pre>
+  </div>
+
+  <p><b>今日 12:11 提交 e3b3946 的六项改动</b>（+1274 / −54，15 个新单测，全量 237 通过）：</p>
+  <table>
+    <thead><tr><th style="width:56px">编号</th><th style="width:190px">能力</th><th>实现要点</th><th style="width:96px">对 v1 结论</th></tr></thead>
+    <tbody>
+      <tr><td>修复 1</td><td>领域 Agent 挂载守卫</td><td>抽出 <code>GuardedCompactionFactory</code>，主 Agent 与领域 Agent 共用同一套构造逻辑，杜绝两处复制粘贴改一处漏一处。领域侧用 <code>AtomicReference</code> 延迟取 <code>WorkspaceManager</code> 避免构造期 NPE。</td><td><span class="no">推翻</span><br>v1 §4 边界②</td></tr>
+      <tr><td>修复 2<br><span class="tag t-new">新能力</span></td><td>会话状态冷启动恢复</td><td><code>ContextRecoveryMiddleware</code>（order=1，先于守卫）：仅当 AgentState 缺失或上下文为空时，查 MySQL 最近 SUCCEEDED 轮次（<code>recovery-turn-limit=10</code>），正序重建后<b>前置进 ReasoningInput.messages()</b>。热状态轮次<b>零数据库查询</b>；DB 异常只 WARN 不阻断。</td><td><span class="no">推翻</span><br>v1 §7.5「无 MySQL 恢复路径」</td></tr>
+      <tr><td>修复 3</td><td>会话租约看门狗续期</td><td><code>SessionLease</code> 加 <code>RENEW_SCRIPT</code>（Lua 原子校验 token + pexpire）、<code>startWatchdog</code>（daemon 线程，周期 = TTL × <code>lease-renew-ratio</code> 默认 1/3）、<code>onLeaseLost</code> 回调。两个执行体（<code>TurnServiceImpl</code> / <code>TurnChatServiceImpl</code>）都挂看门狗，失权时 CAS 收口本轮阻止旧状态提交；<b>finally 先停看门狗再释放租约</b>。</td><td><span class="no">推翻</span><br>v1 §7.5「租约固定 60s 无续期」</td></tr>
+      <tr><td>修复 4<br><span class="tag t-new">新能力</span></td><td>会话状态空闲 TTL</td><td><code>AgentStateTtlJob</code>：分布式锁单执行者 → SCAN（COUNT=200，不用 KEYS）→ <code>OBJECT IDLETIME</code> 判空闲 → 有租约持有则跳过 → Lua 二次校验 IDLETIME 后删主 key + 版本 key。只清 Redis 热状态，<b>MySQL turn 事实源不动</b>。</td><td><span class="no">推翻</span><br>v1 §7.5「无应用级状态 TTL」</td></tr>
+      <tr><td>修复 5</td><td>守卫压缩指标</td><td>补 4 个 Micrometer counter：<code>aics.compaction.submitted / rejected(cause) / circuit_open / exception</code>。cause 取 guard() 的固定返回码（有界集合），不带 turn/session 防高基数。</td><td><span class="no">推翻</span><br>v1 §4 边界③</td></tr>
+      <tr><td>修复 6</td><td>摘要语义质量</td><td><b>本轮未动</b>（提交信息明确「为 SDK 取舍本轮不动」）。</td><td><span class="yes">仍成立</span></td></tr>
+    </tbody>
+  </table>
+  <p class="score">证据：<span class="path">agent/memory/ContextRecoveryMiddleware.java:80-130</span>、<span class="path">agent/memory/AgentStateTtlJob.java:88-160</span>、<span class="path">service/SessionLease.java:47-153</span>、<span class="path">agent/memory/GuardedCompactionFactory.java</span>、<span class="path">agent/DomainAgentRegistry.java:182-224</span>、<span class="path">service/impl/TurnServiceImpl.java:218-240,415-422</span>、<span class="path">config/AiCsProperties.java:345-378</span>、<span class="path">application.yml:257-268</span>。</p>
+
+  <div class="callout c-amber">
+    <div class="h">ai-cs 今天修复的两个真实缺口（本版新发现，v1 未提）</div>
+    <p style="margin:4px 0"><b>① 领域 Agent 共享 state 键空间却不压缩</b>：v1 只说「守卫覆盖不全」，实际后果更严重——领域轮次持续累积上下文却永不压缩，长会话下最终撑爆 token。修复方式是抽工厂统一构造，而非简单补挂。<br>
+    <b>② 恢复注入不能用 <code>rc.setAgentState()</code></b>：SDK 的 <code>buildMergedRuntimeContext</code> 会复制 RuntimeContext，中间件对 ctx 的修改读不回来。正确做法是把恢复的历史<b>前置进 ReasoningInput.messages()</b> 构造新 input 传给 next。这个坑在同工程的 <code>MemoryRecallMiddleware</code> 已踩过一次。</p>
+  </div>
+
+  <h3>1.2 customer-service-agent：快照/还原守卫 —— <span class="tag t-grey">今日无改动</span></h3>
+  <p>基于框架 <code>CompactionConfig</code>（生产 <code>triggerTokens=20000 / triggerMessages=24 / keepMessages=12 / keepTokens=4000</code>），守卫路径是<b>「让框架先改、不行再还原」</b>：外层 <code>SnapshotMw</code>（order=2）压缩前把完整历史快照进 RuntimeContext，内层 <code>GuardMw</code>（order=0）在框架压缩后校验——摘要 token 未降到原历史 70% 以下、或命中失败占位串，就把 AgentState 还原为快照并放行压缩前输入。</p>
+  <p><b>与 ai-cs 的本质差异</b>：CS-agent 有快照、依赖 applyToContext 可被覆盖；ai-cs 无快照、原文从未被改。后者提交点拦截更干净，且额外有 Redis 失败计数熔断。CS-agent <b>无熔断、无独立指标</b>，<code>maxRatio=0.7</code> 与失败占位串是 <code>withDefaults()</code> 硬编码。</p>
+
+  <div class="callout c-red">
+    <div class="h">本版新发现：CS-agent 的会话租约比 ai-cs 修复前更弱</div>
+    <p style="margin:4px 0">v1 完全没查 CS-agent 的并发控制。核实结果（<span class="path">ChatServiceImpl.java:119-124, 168</span>）：</p>
+    <ul style="margin:6px 0">
+      <li>租约是<b>固定 TTL</b>（<code>turn.lease-seconds</code>），<b>无看门狗续期</b> —— 超过 TTL 的长生成会被另一实例接管，正是 ai-cs 今天修复 3 解决的同一个问题；</li>
+      <li>释放用<b>裸 <code>redisTemplate.delete(key)</code>，不校验 token</b> —— 租约过期被他人获取后，本轮结束会<b>误删他人的租约</b>，这是经典分布式锁 bug；</li>
+      <li>且释放发生在<b>异步线程的 finally</b> 里，与请求线程的生命周期解耦，异常路径更容易漏放。</li>
+    </ul>
+    <p style="margin:4px 0">对比：ai-cs 的 <code>SessionLease.release</code> 用 Lua 校验 token 才删；agent-learning 的 <code>RedisLockService</code> 同样带 token 校验 + 看门狗 + 失权回调。<b>这一项 CS-agent 是三者中最弱的。</b></p>
+  </div>
+  <p><b>状态管理层</b>：<code>TtlAgentStateStore</code> 装饰 <code>RedisAgentStateStore</code>，每次 save/get 后刷新 TTL（滑动过期）。<b>无 MySQL 恢复路径</b>（全仓 grep <code>restoreState / findRecentSucceeded / rebuildContext</code> 均无结果）——Redis 单键被驱逐后上下文即丢失，无回灌。</p>
+  <p class="score">证据：<span class="path">agent/CompactionBenefitGuard.java:44,58-60,71</span>、<span class="path">agent/DomainAgentRegistry.java:279-281</span>、<span class="path">config/TtlAgentStateStore.java:31-90</span>、<span class="path">service/impl/ChatServiceImpl.java:119-124,168</span>、<span class="path">application.yml:372-390</span>。</p>
+
+  <h3>1.3 agent-learning：按消息数 + token 双重裁剪 + <span class="tag t-new">今日新增</span>调用前 token 准入</h3>
+  <p>走<b>与另两家完全不同的路线</b>：不用 LLM 摘要压缩，而是轮次成功后<b>裁剪</b> Redis 中的 AgentState。上午的改动把裁剪从「单约束」升级为「双约束取更严格者」：</p>
+  <table>
+    <thead><tr><th style="width:170px">新增文件</th><th style="width:70px">行数</th><th>职责与关键设计</th></tr></thead>
+    <tbody>
+      <tr><td><span class="path">token/TokenCounter.java</span></td><td>98</td><td>基于 jtokkit 的<b>调用前</b>精确计数。SDK 的 <code>ChatUsage</code> 是调用<b>后</b>统计，无法用于前置准入，故显式引入 jtokkit。每条消息加 <code>PER_MESSAGE_OVERHEAD=8</code> 保守上界。编码在 <code>@PostConstruct</code> 解析一次复用；未知编码名<b>直接启动失败</b>，不静默退化。</td></tr>
+      <tr><td><span class="path">token/TokenBudgetMiddleware.java</span></td><td>71</td><td>挂在 <code>onReasoning</code>——这是 AgentScope 唯一在调用模型<b>前</b>、且已把 system/历史/本轮问题/工具全部组装好的拦截点。超限返回 <code>Flux.error</code> 且<b>不调用 next</b>（fail-closed），超限输入不会发给模型、不产生费用。</td></tr>
+      <tr><td><span class="path">config/TokenBudgetProperties.java</span></td><td>51</td><td>启动校验四条：两个上限为正、<code>maxHistoryTokens &lt; maxInputTokens</code>（否则裁剪永远追不上准入，预算失去意义）、encoding 非空。</td></tr>
+      <tr><td><span class="path">exception/TokenBudgetExceededException.java</span></td><td>42</td><td>带实际值与上限，文案可操作（「请精简提问或开启新会话」）。</td></tr>
+      <tr><td><span class="path">agent/AgentRuntime.java</span>（改）</td><td>+104</td><td><code>compactHistory</code> 改为消息数与 token 双约束；新增 <code>messagesToDropForTokenBudget</code>（以 USER 消息为候选起点，找<b>最早</b>的、使后缀不超预算的下标）与 <code>firstUserAtOrAfter</code>（保证裁剪落在问答边界）。</td></tr>
+      <tr><td><span class="path">controller/ApiExceptionHandler.java</span>（改）</td><td>+19</td><td>新增 413（Content Too Large）映射。</td></tr>
+      <tr><td><span class="path">service/impl/ConversationServiceImpl.java</span>（改）</td><td>+7</td><td>token 超限走独立文案分支，<code>retryable=false</code>——超限是确定性的，同一输入重试必然再次超限。</td></tr>
+      <tr><td><span class="path">src/test/**</span>（4 个测试类）</td><td>399</td><td>16 个单测，<b>全部通过</b>（本机实跑 <code>mvn -o test</code>：TokenCounter 6 / TokenBudgetMiddleware 3 / TokenBudgetProperties 4 / AgentRuntimeCompaction 3）。</td></tr>
+    </tbody>
+  </table>
+  <p><b>设计取舍值得肯定的两点</b>：① 裁剪与准入<b>共用同一个 TokenCounter</b>，确保两把尺子口径一致；② <code>enabled=false</code> 时完全透传，支持灰度对照与故障排查。</p>
+
+  <div class="callout c-amber">
+    <div class="h">口径核实：thinking 块未计入 TokenCounter，但<b>不影响</b>模型输入准确性</div>
+    <p style="margin:4px 0">实测发现 ASSISTANT 消息里带 <code>ThinkingBlock</code>（占 text 的 138.7%），而 <code>Msg.getTextContent()</code> 字节码只 <code>filter(TextBlock.class::isInstance)</code>，<b>不含 thinking</b>。初判是漏算，但核实 SDK 后结论反转：<code>AbstractBaseFormatter</code> 在构建模型输入时只处理 TextBlock / HintBlock / Image / Audio / Video / Data，<b>没有 ThinkingBlock 分支</b>——thinking 不会发给模型。</p>
+    <p style="margin:4px 0"><b>因此</b>：准入口径对「模型实际收到的输入」是<b>准确</b>的；受影响的是<b>Redis 存储体积</b>——裁剪后 state 里仍存着 thinking，内存占用被低估。实测某会话裁剪后 text 230 token、thinking 339 token 未计。<b>不构成正确性缺陷，但注释里「宁可少放，不可超限」的保守承诺在存储维度上不成立</b>，建议补一句说明或单独计数。</p>
+  </div>
+
+  <h2>2. 横向对比</h2>
+
+  <h3>2.1 上下文长度控制</h3>
+  <table>
+    <thead><tr><th style="width:150px">维度</th><th class="h-a">ai-cs-platform</th><th class="h-b">customer-service-agent</th><th class="h-c">agent-learning</th></tr></thead>
+    <tbody>
+      <tr><td><b>压缩方式</b></td><td><span class="yes">LLM 摘要</span>，真实模型压旧历史</td><td><span class="yes">LLM 摘要</span>，chatModel + 自建 summary prompt</td><td><span class="part">裁剪</span>，按消息数 + token 双约束，<b>无 LLM 摘要</b></td></tr>
+      <tr><td><b>触发/保留</b></td><td>32k token 触发 / 保留 8k 原文</td><td>20k token 或 24 条触发 / 保留 12 条、4k</td><td>轮次成功后：&gt;20 条 <b>或</b> &gt;24k token，取更严格者</td></tr>
+      <tr><td><b>无收益保护</b></td><td><span class="yes">提交点拦截</span>：G1/G2/G3，原文不被改</td><td><span class="yes">快照还原</span>：70% 收缩率 + 失败占位串</td><td>不摘要，无此问题；但裁剪会丢早期信息</td></tr>
+      <tr><td><b>失败熔断</b></td><td><span class="yes">有</span>：Redis 连续失败 3 次熔断 + 24h TTL</td><td><span class="no">无</span>：失败只 WARN，下轮重试</td><td>不适用（无摘要调用）</td></tr>
+      <tr><td><b>守卫覆盖面</b></td><td><span class="yes">主 Agent + 全部领域 Agent</span>（今日修复）</td><td><span class="yes">全部领域 Agent</span>（注册点统一）</td><td>不适用</td></tr>
+    </tbody>
+  </table>
+
+  <h3>2.2 输入 token 治理（本版拆分为两个独立维度）</h3>
+  <table>
+    <thead><tr><th style="width:150px">维度</th><th class="h-a">ai-cs-platform</th><th class="h-b">customer-service-agent</th><th class="h-c">agent-learning</th></tr></thead>
+    <tbody>
+      <tr><td><b>调用前整包输入准入</b><br><span class="score">「这一轮要发多少」</span></td><td><span class="no">无</span><br>压缩守卫只管历史段，system/工具/本轮问题不在任何准入里</td><td><span class="no">无</span><br><code>maxContextTokens=32000</code> 只是传给 builder 的窗口声明，无计数、无拒绝</td><td><span class="yes">有，且是三者唯一</span><br>jtokkit 精确计数 + <code>onReasoning</code> fail-closed，实测生效</td></tr>
+      <tr><td><b>按 token 主动裁剪</b></td><td><span class="yes">有</span>（SDK 压缩器按 token 触发）</td><td><span class="yes">有</span>（SDK 压缩器按 token 触发）</td><td><span class="yes">有</span>（今日新增，与消息数取更严格者）</td></tr>
+      <tr><td><b>用量配额 / 账本</b><br><span class="score">「今天一共用了多少」</span></td><td><span class="yes">三层账本</span>：轮级 HASH / 用户日 STRING / 平台 SQL SUM，Lua 原子「幂等 SET NX + 双账 INCRBY + 明细 RPUSH + 首次设 TTL」；<code>enforceQuota</code> 区分「额度耗尽」与「Redis 故障」两种话术，fail-closed</td><td><span class="no">无</span></td><td><span class="no">无</span><br>只有准入，没有计量；无法回答「这个用户今天花了多少」</td></tr>
+      <tr><td><b>超限语义</b></td><td>配额耗尽 → <code>QUOTA_EXCEEDED</code>；存储故障 → <code>DEPENDENCY_UNAVAILABLE</code>（不误报额度）</td><td>—</td><td>413 + SSE error，<code>retryable=false</code>（确定性，重试无意义）；turn 置 FAILED 并记录具体原因</td></tr>
+    </tbody>
+  </table>
+
+  <h3>2.3 状态韧性与多实例</h3>
+  <table>
+    <thead><tr><th style="width:150px">维度</th><th class="h-a">ai-cs-platform</th><th class="h-b">customer-service-agent</th><th class="h-c">agent-learning</th></tr></thead>
+    <tbody>
+      <tr><td><b>Redis 状态丢失恢复</b></td><td><span class="yes">有</span>（今日新增）<br><code>ContextRecoveryMiddleware</code> 从 MySQL 最近 SUCCEEDED 轮次重建，热状态零查库，DB 异常降级</td><td><span class="no">无</span><br>键被驱逐即永久丢失上下文</td><td><span class="yes">有</span><br><code>restoreState</code> 从 MySQL 重建 + CAS 写回 Redis</td></tr>
+      <tr><td><b>会话租约</b></td><td><span class="yes">看门狗续期 + 失权回调</span>（今日新增）<br>Lua 原子校验 token，周期 = TTL × 1/3</td><td><span class="no">固定 TTL 无续期</span><br>释放用裸 delete，<b>不校验 token，可能误删他人租约</b></td><td><span class="yes">看门狗续期 + 失权回调</span><br>Lua 原子校验 + 最长持有时长封顶</td></tr>
+      <tr><td><b>状态过期</b></td><td><span class="yes">空闲 TTL 清理</span>（今日新增）<br>单执行者 SCAN + IDLETIME + 租约检查 + Lua 二次校验</td><td><span class="yes">滑动 TTL</span><br><code>TtlAgentStateStore</code> 每次读写刷新</td><td><span class="yes">滑动 TTL 48h</span><br>仅 CAS 成功才续期</td></tr>
+      <tr><td><b>并发写入保护</b></td><td>SDK 乐观锁 + 失权 CAS 收口</td><td>SDK 乐观锁</td><td><span class="yes">最完整</span>：会话租约 + <code>active_turn_id</code> 轮次栅栏 + 版本 CAS + dirty 标记两阶段收口</td></tr>
+      <tr><td><b>用户隔离</b></td><td><span class="yes">真实</span> tenantId:userId（MyBatis 租户拦截器）</td><td><span class="yes">真实</span> tenantId + userId</td><td><span class="no">固定</span> <code>agent-learning-user</code>，所有用户共用同一命名空间</td></tr>
+    </tbody>
+  </table>
+
+  <h3>2.4 观测、验证与工程完整度</h3>
+  <table>
+    <thead><tr><th style="width:150px">维度</th><th class="h-a">ai-cs-platform</th><th class="h-b">customer-service-agent</th><th class="h-c">agent-learning</th></tr></thead>
+    <tbody>
+      <tr><td><b>指标</b></td><td><span class="yes">有</span>：压缩 4 个 counter + 恢复计数 + TTL 清理 2 个（今日补齐）</td><td><span class="part">弱</span>：仅 WARN 日志</td><td><span class="part">部分</span>：锁/冲突/孤儿有指标，<b>token 预算与裁剪无任何指标</b></td></tr>
+      <tr><td><b>自动化测试</b></td><td><span class="yes">237 全量通过</span>（今日 +15：恢复 4 / 看门狗 4 / 指标 1 等）</td><td><span class="yes">有</span>：守卫 4 单测</td><td><span class="yes">16 单测全通过</span>（今日从 0 到有）</td></tr>
+      <tr><td><b>真 E2E 证据</b></td><td><span class="part">今日修复<b>无 E2E</b></span><br>仅单测；仓库最新 E2E 报告是 12-07 的 M4 回归（双实例上下文一致），<b>不覆盖</b>今日四项修复</td><td><span class="part">部分</span>：设计文档 + 单测，无双实例压缩 E2E</td><td><span class="part">今日新增能力已 E2E</span>（本报告 §4），但<b>无归档报告</b></td></tr>
+      <tr><td><b>降级语义</b></td><td><span class="yes">清晰</span>：压缩失败不提交、恢复失败降级、token 计量失败不打断在途轮</td><td><span class="yes">清晰</span>：还原后放行</td><td><span class="part">部分</span>：Redis 丢失→MySQL 恢复；<b>但 token 拒绝路径的降级有缺陷</b>（§5.1）</td></tr>
+      <tr><td><b>已知边界</b></td><td>摘要语义质量（修复 6 未动）；今日修复未经 E2E</td><td>租约无续期 + 释放无 token 校验；maxRatio 硬编码；无熔断；无恢复路径</td><td>无 LLM 摘要；无用户隔离；<b>token 拒绝死循环</b>；裁剪在「单轮超预算」时放弃</td></tr>
+    </tbody>
+  </table>
+
+  <h2>3. 打分（工业级成熟主流 · 10 分制）</h2>
+  <p>七个判据：压缩能力、收益与失败保护、输入 token 治理、多实例一致、观测与验证、用户隔离、工程完整度。<b>相比 v1 的口径变化</b>：输入 token 治理不再把「用量配额」与「输入体积准入」混算，两者分别计入 ai-cs 与 agent-learning 的得分。</p>
+
+  <div class="card" style="background:#fafbfc;">
+  <svg viewBox="0 0 680 372" width="100%" role="img" aria-label="三工程短期记忆 7 维度 10 分制雷达图：ai-cs-platform 8.3，customer-service-agent 6.6，agent-learning 5.6">
+  <text x="16" y="24" font-size="13" font-weight="700" fill="#0C447C">短期记忆 · 7 维度评分（满分 10）</text>
+  <polygon points="300.0,188.4 318.4,197.3 323.0,217.3 310.2,233.3 289.8,233.3 277.0,217.3 281.6,197.3" fill="none" stroke="#e4e7ec" stroke-width="1"/>
+  <polygon points="300.0,164.8 336.9,182.6 346.0,222.5 320.5,254.5 279.5,254.5 254.0,222.5 263.1,182.6" fill="none" stroke="#e4e7ec" stroke-width="1"/>
+  <polygon points="300.0,141.2 355.4,167.9 369.0,227.8 330.7,275.8 269.3,275.8 231.0,227.8 244.6,167.9" fill="none" stroke="#e4e7ec" stroke-width="1"/>
+  <polygon points="300.0,117.6 373.8,153.1 392.0,233.0 341.0,297.1 259.0,297.1 208.0,233.0 226.2,153.1" fill="none" stroke="#e4e7ec" stroke-width="1"/>
+  <polygon points="300.0,94.0 392.3,138.4 415.0,238.3 351.2,318.3 248.8,318.3 185.0,238.3 207.7,138.4" fill="none" stroke="#e4e7ec" stroke-width="1"/>
+  <line x1="300" y1="212" x2="300.0" y2="94.0" stroke="#e4e7ec" stroke-width="1"/>
+  <line x1="300" y1="212" x2="392.3" y2="138.4" stroke="#e4e7ec" stroke-width="1"/>
+  <line x1="300" y1="212" x2="415.0" y2="238.3" stroke="#e4e7ec" stroke-width="1"/>
+  <line x1="300" y1="212" x2="351.2" y2="318.3" stroke="#e4e7ec" stroke-width="1"/>
+  <line x1="300" y1="212" x2="248.8" y2="318.3" stroke="#e4e7ec" stroke-width="1"/>
+  <line x1="300" y1="212" x2="185.0" y2="238.3" stroke="#e4e7ec" stroke-width="1"/>
+  <line x1="300" y1="212" x2="207.7" y2="138.4" stroke="#e4e7ec" stroke-width="1"/>
+  <polygon points="300.0,105.8 383.0,145.8 369.0,227.8 346.1,307.7 259.0,297.1 196.5,235.6 226.2,153.1" fill="#E6F1FB" fill-opacity="0.35" stroke="#185FA5" stroke-width="2"/>
+  <polygon points="300.0,105.8 364.6,160.5 346.0,222.5 325.6,265.2 269.3,275.8 196.5,235.6 244.6,167.9" fill="#E1F5EE" fill-opacity="0.30" stroke="#0F6E56" stroke-width="2" stroke-dasharray="5,4"/>
+  <polygon points="300.0,153.0 346.1,175.2 380.5,230.4 341.0,297.1 269.3,275.8 277.0,217.3 244.6,167.9" fill="#EEF2FB" fill-opacity="0.35" stroke="#5A5FA5" stroke-width="2" stroke-dasharray="2,3"/>
+  <text x="300.0" y="79.0" text-anchor="middle" font-size="12" font-weight="600" fill="#1f2430">压缩能力</text>
+  <text x="407.1" y="130.6" text-anchor="start" font-size="12" font-weight="600" fill="#1f2430">收益/失败保护</text>
+  <text x="433.6" y="246.5" text-anchor="start" font-size="12" font-weight="600" fill="#1f2430">输入token治理</text>
+  <text x="359.4" y="339.4" text-anchor="start" font-size="12" font-weight="600" fill="#1f2430">多实例一致</text>
+  <text x="240.6" y="339.4" text-anchor="end" font-size="12" font-weight="600" fill="#1f2430">观测/验证</text>
+  <text x="166.4" y="246.5" text-anchor="end" font-size="12" font-weight="600" fill="#1f2430">用户隔离</text>
+  <text x="192.9" y="130.6" text-anchor="end" font-size="12" font-weight="600" fill="#1f2430">工程完整度</text>
+  <rect x="492" y="108" width="176" height="52" rx="9" fill="#E6F1FB" stroke="#185FA5" stroke-width="1.2"/>
+  <text x="504" y="129" font-size="12" font-weight="700" fill="#0C447C">ai-cs-platform</text>
+  <text x="504" y="148" font-size="15" font-weight="700" fill="#185FA5">8.3 / 10</text>
+  <text x="640" y="129" font-size="11" fill="#565d6b" text-anchor="end">v1: 8.4</text>
+  <rect x="492" y="170" width="176" height="52" rx="9" fill="#E1F5EE" stroke="#0F6E56" stroke-width="1.2"/>
+  <text x="504" y="191" font-size="12" font-weight="700" fill="#085041">customer-service-agent</text>
+  <text x="504" y="210" font-size="15" font-weight="700" fill="#0F6E56">6.6 / 10</text>
+  <text x="640" y="191" font-size="11" fill="#565d6b" text-anchor="end">v1: 6.8</text>
+  <rect x="492" y="232" width="176" height="52" rx="9" fill="#EEF2FB" stroke="#5A5FA5" stroke-width="1.2"/>
+  <text x="504" y="253" font-size="12" font-weight="700" fill="#3A3F80">agent-learning</text>
+  <text x="504" y="272" font-size="15" font-weight="700" fill="#5A5FA5">5.6 / 10</text>
+  <text x="640" y="253" font-size="11" fill="#1E6B34" text-anchor="end" font-weight="700">v1: 4.6</text>
+  <text x="492" y="308" font-size="11" fill="#565d6b">蓝实线 ai-cs　·　青虚线 csa</text>
+  <text x="492" y="326" font-size="11" fill="#565d6b">紫点线 agent-learning</text>
+  </svg>
+  </div>
+
+  <table>
+    <thead><tr><th style="width:130px">判据</th><th style="width:96px">ai-cs</th><th style="width:96px">cs-agent</th><th style="width:96px">agent-learning</th><th>打分依据（含 v1 → v2 变化）</th></tr></thead>
+    <tbody>
+      <tr><td><b>压缩能力</b></td><td class="yes" style="text-align:center"><b>9</b></td><td class="yes" style="text-align:center"><b>9</b></td><td style="text-align:center">5</td><td>前两者 LLM 摘要 + 保留带；agent-learning 只裁剪不摘要，长会话语义会丢。<b>不变</b>。</td></tr>
+      <tr><td><b>收益/失败保护</b></td><td class="yes" style="text-align:center"><b>9</b></td><td style="text-align:center">7</td><td style="text-align:center">5</td><td>ai-cs 三守卫 + 提交点拦截 + Redis 熔断 + 指标；cs-agent 快照还原但无熔断；agent-learning 无摘要故无此风险，但也无质量兜底。<b>不变</b>。</td></tr>
+      <tr><td><b>输入 token 治理</b></td><td style="text-align:center">6<br><span class="score">v1: 9</span></td><td style="text-align:center">4<br><span class="score">v1: 5</span></td><td class="yes" style="text-align:center"><b>7</b><br><span class="score">v1: 3</span></td><td><b>口径重算</b>：ai-cs 的三层账本是<b>用量配额</b>（防滥用），不解决单轮爆窗，本维度降为 6；agent-learning 的<b>调用前精确计数 + fail-closed</b>是三者唯一，升为 7；cs-agent 只有窗口声明无执行，4 分。</td></tr>
+      <tr><td><b>多实例一致</b></td><td class="yes" style="text-align:center"><b>9</b></td><td class="no" style="text-align:center">5<br><span class="score">v1: 7</span></td><td class="yes" style="text-align:center"><b>8</b><br><span class="score">v1: 7</span></td><td>ai-cs 今日补齐看门狗 + 恢复 + TTL，维持 9；<b>cs-agent 降分</b>：本版查出租约无续期且释放不校验 token，是真实并发 bug；agent-learning 栅栏 + CAS 最完整，但 dirty 死循环扣 1 分。</td></tr>
+      <tr><td><b>观测/验证</b></td><td class="yes" style="text-align:center"><b>8</b><br><span class="score">v1: 9</span></td><td style="text-align:center">6</td><td style="text-align:center">6<br><span class="score">v1: 3</span></td><td>ai-cs 今日补了指标与 15 单测，<b>但四项修复全无 E2E</b>，扣 1 分；agent-learning 从「无测试目录」到 16 单测全通过 + 本报告 E2E，<b>+3 分</b>。</td></tr>
+      <tr><td><b>用户隔离</b></td><td class="yes" style="text-align:center"><b>9</b></td><td class="yes" style="text-align:center"><b>9</b></td><td class="no" style="text-align:center">2</td><td>前两者真实 tenantId+userId；agent-learning 全局固定 user id。<b>不变，仍是最大短板</b>。</td></tr>
+      <tr><td><b>工程完整度</b></td><td style="text-align:center">8</td><td style="text-align:center">6<br><span class="score">v1: 7</span></td><td style="text-align:center">6</td><td>ai-cs 熔断/账本/恢复/TTL 齐备；cs-agent 守卫语义正确但租约实现有 bug、阈值硬编码；agent-learning 并发保护强但有死循环缺陷、无用户隔离。</td></tr>
+      <tr style="background:var(--teal-bg)"><td><b>平均</b></td><td class="yes" style="text-align:center"><b>8.3</b></td><td style="text-align:center"><b>6.6</b></td><td style="text-align:center"><b>5.6</b></td><td><b>排名不变，差距收窄</b>：agent-learning 与 ai-cs 的差距从 3.8 缩到 2.7。</td></tr>
+    </tbody>
+  </table>
+
+  <h2>4. agent-learning 新增能力的真实 E2E 验证（本版新增章节）</h2>
+  <p>v1 对 agent-learning 的评价全部基于静态源码。本版<b>实际启动 4 个实例</b>（8082 默认阈值 / 8083 200-120 / 8084 40-20 / 8085 3000-300），共享同一 MySQL + Redis，对今日新增能力做端到端验证。</p>
+  <table>
+    <thead><tr><th style="width:190px">验证项</th><th style="width:110px">结果</th><th>实测证据</th></tr></thead>
+    <tbody>
+      <tr><td>正常路径不受影响</td><td><span class="yes">通过</span></td><td>8082 默认 32000/24000：<code>start → 31×delta → done</code>；续聊问「我上一句问的是什么」→ 正确回放原问题。说明准入未误拦。</td></tr>
+      <tr><td><b>fail-closed 准入生效</b></td><td><span class="yes">通过</span></td><td>8084 阈值 40：长问题返回 <code>error</code> 事件「输入内容过长：约 68 token，超过上限 40」，<code>retryable=false</code>，<b>零 delta 帧</b>——模型确实未被调用。turn 表置 <code>FAILED</code>、<code>answer</code> 为 NULL、<code>error_reason</code> 记录具体原因。</td></tr>
+      <tr><td>计数精度</td><td><span class="yes">通过</span></td><td>我用 jtokkit 独立核算同一输入：system prompt + 问题 = 56 字 → 52 token + 2×8 开销 = 68，与中间件报出的 68 <b>完全一致</b>。</td></tr>
+      <tr><td>裁剪落在问答边界</td><td><span class="yes">通过</span></td><td>8083 连续 4 轮：MySQL 有 4 轮 SUCCEEDED，Redis state 保留最近 2 轮共 4 条，<b>首条为 USER</b>——没有产生「有答无问」的畸形上下文。</td></tr>
+      <tr><td>裁剪把 token 压进预算</td><td><span class="no">未达标</span></td><td>8083 预算 120，裁剪后 4 条实测 <b>262 token</b>（text 230 + 开销 32），<b>超出 118%</b>。原因见 §5.2。</td></tr>
+      <tr><td>超限后可恢复对话</td><td><span class="yes">已修复</span></td><td>修复前：295 token 被拒 → 453 token 再被拒（重建放大）。修复后：重建后立即裁剪，被拒后换短问题成功、dirty 归零；双实例跨 Pod 亦通过。见 §5.1。</td></tr>
+      <tr><td>thinking 计数口径</td><td><span class="part">已澄清</span></td><td>thinking 未计入 TokenCounter，但 SDK formatter 剥离 thinking 不发给模型，<b>不影响准入准确性</b>；仅 Redis 存储体积被低估（实测某会话 text 230 / thinking 339 token）。</td></tr>
+    </tbody>
+  </table>
+  <p class="score">验证方式：<code>mvn -o test</code>（16 单测全通过）+ 4 个实例真实 HTTP 调用 + MySQL/Redis 状态核对 + jtokkit 独立计数复核。<b>验证全程未改动任何实现代码</b>，实例已全部停止，验证产生的 dirty 标记已清理。</p>
+
+  <h2>5. 实测发现的缺陷</h2>
+
+  <h3>5.1 【已修复】重建产物缺少 token 约束 → 超限后会话死循环</h3>
+  <div class="callout c-red">
+    <div class="h">复现路径（8083，max-input-tokens=200 / max-history-tokens=120）</div>
+    <p style="margin:4px 0">第 1–4 轮正常。第 5 轮：整包 295 token &gt; 200 → 准入拒绝，turn 置 FAILED。<b>此时 dirty 标记已打但未清</b>（实测 <code>agent-learning:state-dirty:b417773b…</code> 存在，TTL 173088 秒 ≈ 48h）。第 6 轮：<code>beginStateWrite</code> 发现旧标记 → <code>rebuild=true</code> → <b>强制从 MySQL 全量恢复 4 轮</b> → 整包涨到 453 token → 再次被拒 → 标记继续残留。<b>此后每一轮都比上一轮更大，用户再也无法在该会话继续对话。</b></p>
+  </div>
+  <p><b>根因（2026-12-12 14:10 实施 E2E 后修正）</b>：原先判断「模型未被调用 ⇒ Redis 状态未被写，标记是误报」——<b>这个前提被实测推翻</b>。AgentScope 的 <code>saveStateAfterCallFailure</code> 在调用失败时仍会执行 <code>saveStateToSession</code>：干净会话第 1 轮后 ver=2、dirty=0；第 2 轮超长提问被拒后 <b>ver=3、dirty=1</b>，状态 <code>context</code> 从 2 条变 3 条，末尾是那条没有回答的 USER 消息。因此<b>标记残留是正确的</b>（半轮脏状态确实存在，下轮必须重建）。</p>
+  <p><b>真正的根因</b>：rebuild 走 <code>loadRecentAgentContext</code>，按<b>消息条数</b>从 MySQL 重建、不受 token 预算约束，且原来 rebuild 之后<b>没有</b>再裁剪。于是「拒绝 → 重建出更大的上下文 → 再拒绝」自我强化（实测 295 → 453 token）。缺陷在<b>重建产物缺少 token 约束</b>，不在标记本身。</p>
+  <p><b>留存证据</b>：MySQL <code>turn</code> 表仍保留这两条失败记录（会话 <code>a732bc0f…</code>，13:08:40 与 13:08:41）：<code>error_reason</code> 分别为「约 295 token，超过上限 200」与「约 453 token，超过上限 200」，输入体积翻倍与上述推论一致。</p>
+  <div class="callout c-teal">
+    <div class="h">修复结果（2026-12-12 14:10 E2E 后定稿：A 撤销，B 实施）</div>
+    <ul style="margin:6px 0">
+      <li><s>① 按「是否已产生副作用」清标记</s> —— <b>已撤销</b>。实施后 E2E 显示 token 拒绝后 dirty 仍为 1；SDK 字节码证实失败路径照样保存状态，「零事件 = 未写状态」不成立。若据此清标记，下一轮会沿用带悬空 USER 的脏状态，比原缺陷更糟。</li>
+      <li><b>① 保留标记 + 重建后强制裁剪（真正的修复）</b>：在 <code>restoreState</code> 之后立刻 <code>compactHistory</code>（B-1，每轮进入前都裁），让重建/沿用的历史一定落在 <code>max-history-tokens</code> 内。这样标记继续发挥「下轮重建」的保护作用，同时输入不再因重建而膨胀。</li>
+      <li><s>把准入前移到打标记之前</s>：会与 <code>onReasoning</code> 中间件口径重复，不采纳。</li>
+      <li><s>让 rebuild 只恢复「上次成功之后的轮次」</s>：会改变 dirty 标记语义，影响面大，不采纳。</li>
+    </ul>
+    <p style="margin:6px 0 0"><b>验证</b>：单实例 E2E 中超长提问被拒后换短问题成功、dirty 归零；双实例（8083/8084）中 8084 拒绝后 8083 接管恢复成功。21 个单测全绿。完整取证与推理链见 <code>docs/short-term-memory-fix-plan-2026-12-12.md</code>。</p>
+  </div>
+
+  <h3>5.2 【中】裁剪在「最近一轮就超预算」时放弃，历史停在超预算状态</h3>
+  <p><code>messagesToDropForTokenBudget</code> 的逻辑是：遍历所有 USER 起点，找<b>最早</b>的、使后缀不超预算的下标；<b>都找不到就返回 <code>context.size()</code>，调用方据此放弃裁剪</b>。这个取舍本身是对的（不裁成空上下文优于留下畸形上下文），但后果是：</p>
+  <ul>
+    <li>实测 8083 裁剪后 4 条 = <b>262 token &gt; 预算 120</b>，预算形同虚设；</li>
+    <li>此时下一轮整包必然超 <code>max-input-tokens</code>，直接撞上准入拒绝——两个机制在边界上互相踩；</li>
+    <li>叠加 §5.1 的 dirty 残留，就形成了死循环。</li>
+  </ul>
+  <p><b>建议</b>：放弃裁剪时<b>打一条 WARN + 指标</b>（当前完全静默），让「预算未达标」可观测；同时在配置注释里说明「<code>max-history-tokens</code> 应大于单轮典型体积，否则裁剪会失效」。</p>
+
+  <h3>5.3 【已排除】原「6 轮全部成功但 Redis state 长度为 0」——验证脚本键名拼接错误导致的假阳性</h3>
+  <div class="callout c-teal">
+    <div class="h">2026-12-12 13:20 复核结论：本条不是实现缺陷，已撤销</div>
+    <p style="margin:4px 0">复核方式：直接对残留 Redis 键逐个探测，并与 MySQL <code>turn</code> 表按会话对齐。</p>
+  </div>
+  <p><b>原始观察</b>：8085（3000/300）连续 6 轮全部 SUCCEEDED，但 <code>agent_state</code> 键 <code>STRLEN=0</code>、<code>:ver</code> 为 nil，<code>_keys</code> 索引里有 <code>agent_state</code>，当时据此推断「SDK 尝试写过但值未落地」。</p>
+  <p><b>复核事实</b>：该会话是 <code>1e89eb8f-81f3-41ac-b2fa-57dadd7131f8</code>（MySQL：6 轮、6 条 SUCCEEDED、最后一条 13:09:32）。实测其状态键 <code>EXISTS=1</code>、<code>TYPE=string</code>、<code>STRLEN=4276</code>、<code>:ver=10</code>、<code>TTL≈47.8h</code>；载荷反序列化为 <code>AgentState</code>，<code>context</code> 含 <b>6 条消息、USER/ASSISTANT 严格交替</b>（3 组完整问答），<code>session_id</code>/<code>user_id</code> 正确。<b>状态完整无损，不存在「热状态形同虚设」的问题。</b></p>
+  <p><b>假阳性的根因</b>：验证脚本在 zsh 下用 <code>".../$sid:agent_state"</code> 拼键，zsh 把 <code>$sid:a</code> 解析成<b>参数修饰符</b>（<code>:a</code> = 取绝对路径），键名被改写成另一个不存在的键，于是 <code>STRLEN=0</code>、<code>TTL=-2</code>。本次复核我本人第一次探测时同样踩中（7 个会话全部误报为空），改用 <code>"${sid}:agent_state"</code> 后全部正常——<b>与实现代码无关</b>。</p>
+  <p><b>教训</b>：Redis 键里带 <code>:</code> 且用 shell 变量拼接时，必须写成 <code>${var}</code> 花括号形式，否则 zsh 会吃掉冒号后的首字符当修饰符。这也说明「数据缺失」类结论必须先用 <code>EXISTS</code>/<code>TTL</code> 交叉验证，不能只看 <code>STRLEN</code>。</p>
+  <p><b>对评分的影响</b>：本条原本标注「不作为既定缺陷计入评分」，现已确认<b>不存在</b>，评分不变（agent-learning 5.6）。</p>
+
+  <h3>5.4 【部分修复】token 预算与裁剪指标</h3>
+  <p>2026-12-12 14:10 已补 <code>agent.memory.compaction</code> 指标（<code>result=trimmed / skipped_token_unsatisfiable / skipped_no_user_boundary</code>），两类裁剪放弃分别打 WARN + 计数，解决 §5.2 的「完全静默」。</p>
+  <p><b>仍未补</b>：<code>agent.token.rejected</code>（中间件超限计数）。准入拒绝虽然会回 <code>error</code> 事件，但没有 counter，线上无法统计拒绝率；与本次修复独立，列为后续批。</p>
+
+  <h2>6. 选型结论与补短建议</h2>
+  <div class="winner">
+    <p style="margin:4px 0"><b>若目标是「商用级客服 agent 的短期记忆」，仍以 ai-cs-platform 为蓝本</b>，但理由与 v1 不同：v1 说它「压缩强、状态韧性弱」，今天它把状态韧性也补齐了——恢复、续期、TTL、指标四项齐备，<b>现在是三家里唯一没有明显结构性短板的</b>。唯一的实质缺口是摘要语义质量（修复 6 明确本轮不动）。</p>
+    <p style="margin:4px 0"><b>但 ai-cs 今天有一个必须补的验证债</b>：四项修复全无 E2E。恢复中间件、租约看门狗、TTL 清理都是<b>多实例语义敏感</b>的能力（谁执行、什么时候执行、并发时会不会互相踩），单测覆盖不到。仓库里最新的 E2E 报告是 12-07 的 M4 回归，<b>不覆盖今日任何一项修复</b>。建议至少补：冷启动恢复的跨实例验证、看门狗失权后的收口验证、TTL 清理与活跃会话的互斥验证。</p>
+  </div>
+  <table>
+    <thead><tr><th style="width:170px">工程</th><th>优先要补的（按紧急度排序）</th></tr></thead>
+    <tbody>
+      <tr><td><b>agent-learning</b></td><td>
+        <s>① 修 dirty 标记死循环</s>（<b>已修复并复验</b>：重建后强制裁剪，单/双实例 E2E 通过，§5.1）；<br>
+        ② 去 <code>FIXED_USER_ID</code>，做真实用户隔离（当前所有用户共用同一 Redis 命名空间，是最大短板）；<br>
+        <s>③ 裁剪放弃路径补 WARN + 指标</s>（<b>已完成</b>：<code>agent.memory.compaction</code> 三类计数 + WARN）；<br>
+        ④ 补 <code>agent.token.rejected</code>（准入拒绝计数，§5.4 剩余缺口）；<br>
+        <s>⑤ 排查 §5.3 的 state 空值问题</s>（<b>已排除</b>：验证脚本键名拼接错误导致的假阳性，状态实际完整）；<br>
+        ⑥ 长会话场景评估是否上 LLM 摘要压缩（当前只裁剪，早期语义会丢）。</td></tr>
+      <tr><td><b>customer-service-agent</b></td><td>
+        <b>① 修会话租约</b>：加看门狗续期 + 释放时校验 token（当前裸 delete 会误删他人租约，是真实并发 bug）；<br>
+        ② 补 MySQL 冷启动恢复路径（当前 Redis 键被驱逐即永久丢上下文）；<br>
+        ③ 把 <code>maxRatio</code> 与失败占位串移进配置类；补 Redis 失败计数熔断；<br>
+        ④ 补输入 token 准入（当前只有窗口声明，无执行）。</td></tr>
+      <tr><td><b>ai-cs-platform</b></td><td>
+        <b>① 为今日四项修复补 E2E</b>（多实例语义敏感，单测覆盖不到）；<br>
+        ② 摘要语义质量（修复 6 未动，历史 E2E 出现过「压缩通过但丢失产品型号价格」）；<br>
+        ③ 补调用前整包输入准入（当前只有用量配额，不防单轮爆窗）——可参考 agent-learning 的 <code>onReasoning</code> fail-closed 做法；<br>
+        ④ 把 system / 工具 / 输出空间纳入完整 token 预算。</td></tr>
+    </tbody>
+  </table>
+  <div class="callout c-blue">
+    <div class="h">一条值得三方互相借鉴的结论</div>
+    <p style="margin:4px 0"><b>ai-cs 的用量账本</b>与<b>agent-learning 的输入准入</b>不是竞争关系，是<b>互补的两层</b>：前者管「累计花了多少」（计费/防滥用），后者管「这一轮要发多少」（防爆窗/省钱）。一个成熟的商用 agent <b>两层都要有</b>。当前 ai-cs 缺后者、agent-learning 缺前者，<b>互相移植的成本远低于各自重造</b>。</p>
+  </div>
+
+  <h2>7. 与 v1 报告的结论差异对照</h2>
+  <table>
+    <thead><tr><th style="width:290px">v1 的结论</th><th style="width:92px">本版判定</th><th>依据</th></tr></thead>
+    <tbody>
+      <tr><td>ai-cs「无 MySQL turn → AgentState 恢复路径」</td><td><span class="no">已推翻</span></td><td>今日新增 <code>ContextRecoveryMiddleware</code>，从 MySQL 最近 SUCCEEDED 轮次重建并前置进 ReasoningInput。</td></tr>
+      <tr><td>ai-cs「会话租约固定 60s、无续租 / 看门狗」</td><td><span class="no">已推翻</span></td><td>今日 <code>SessionLease</code> 加 renew Lua + 看门狗 + onLeaseLost，两个执行体都挂。</td></tr>
+      <tr><td>ai-cs「短期状态无应用级 TTL」</td><td><span class="no">已推翻</span></td><td>今日新增 <code>AgentStateTtlJob</code>，SCAN + IDLETIME + 租约检查 + Lua 二次校验。</td></tr>
+      <tr><td>ai-cs「守卫只挂主 Harness，领域 Agent 未挂」</td><td><span class="no">已推翻</span></td><td>今日抽 <code>GuardedCompactionFactory</code>，领域 Agent 共用同一套构造。</td></tr>
+      <tr><td>ai-cs「指标停留日志，未接 Prometheus」</td><td><span class="no">已推翻</span></td><td>今日补 4 个 Micrometer counter（submitted / rejected / circuit_open / exception）。</td></tr>
+      <tr><td>ai-cs「摘要丢关键细节」</td><td><span class="yes">仍成立</span></td><td>提交信息明确「修复 6（摘要语义）为 SDK 取舍本轮不动」。</td></tr>
+      <tr><td>agent-learning「无输入 token 预算」</td><td><span class="no">已推翻</span></td><td>今日新增 TokenCounter + TokenBudgetMiddleware，实测 fail-closed 生效。</td></tr>
+      <tr><td>agent-learning「当前分支没有测试目录」</td><td><span class="no">已推翻</span></td><td>今日新增 4 个测试类 16 个单测，全部通过。</td></tr>
+      <tr><td>agent-learning「无自动化测试、无 E2E」</td><td><span class="part">部分推翻</span></td><td>单测已有；E2E 本报告 §4 已做但<b>无归档报告</b>，工程内仍缺可回归的 E2E 资产。</td></tr>
+      <tr><td>agent-learning「SSE 首帧断开的清理缺口」（v1 标为半属实）</td><td><span class="part">仍未验证</span></td><td>本版未专门复现该场景，维持「合理怀疑、未经实证」判定。</td></tr>
+      <tr><td>「ai-cs 并非全面领先，agent-learning 在状态恢复/续期/TTL 三项有优势」</td><td><span class="no">已推翻</span></td><td>今日 ai-cs 把这三项全部补齐，agent-learning 的相对优势消失；它现在的优势在<b>并发栅栏（active_turn_id）与输入准入</b>。</td></tr>
+      <tr><td><b>CS-agent 的并发控制</b>（v1 未涉及）</td><td><span class="tag t-red">本版新增负面发现</span></td><td>会话租约固定 TTL 无续期，释放用裸 delete 不校验 token——比 ai-cs 修复前更弱。</td></tr>
+    </tbody>
+  </table>
+
+  <h2>8. 代码 / 类清单</h2>
+  <div class="callout c-teal">
+    <div class="h">本次任务说明</div>
+    <p style="margin:4px 0">本轮为<b>调研 + 验证 + 文档</b>，<b>未改动任何实现代码</b>。验证阶段启动过 4 个临时实例（8082/8083/8084/8085），已全部停止；验证产生的 Redis dirty 标记已清理；MySQL 中留有 4 个验证会话的 turn 记录（未清理，如需可按 sessionId 删除）。新增文档即本文件。</p>
+  </div>
+  <table>
+    <thead><tr><th style="width:300px">类 / 文件</th><th>职责与关键方法</th></tr></thead>
+    <tbody>
+      <tr><td colspan="2" style="background:var(--blue-bg);color:var(--blue-ink);font-weight:700">① ai-cs-platform（今日新增/修改，提交 e3b3946）</td></tr>
+      <tr><td><span class="path">agent/memory/ContextRecoveryMiddleware.java</span><br><span class="tag t-new">新增 176 行</span></td><td>冷启动恢复（order=1）。<code>onReasoning</code>：热状态非空则零查询放行；否则查 MySQL 重建并<b>前置进 ReasoningInput.messages()</b>（不能用 <code>rc.setAgentState()</code>，SDK 会复制 ctx）。DB 异常降级不阻断。</td></tr>
+      <tr><td><span class="path">agent/memory/AgentStateTtlJob.java</span><br><span class="tag t-new">新增 190 行</span></td><td>空闲状态清理。分布式锁单执行者 → SCAN(200) → <code>OBJECT IDLETIME</code> → 租约持有则跳过 → Lua 二次校验后删主 key + 版本 key。只清 Redis，不动 MySQL turn。</td></tr>
+      <tr><td><span class="path">service/SessionLease.java</span><br><span class="tag t-new">+100 行</span></td><td>新增 <code>RENEW_SCRIPT</code>（Lua 原子校验 token + pexpire）、<code>renew()</code>、<code>startWatchdog()</code>（daemon 线程，失权回调 onLeaseLost）、<code>Watchdog.stop()</code>。</td></tr>
+      <tr><td><span class="path">agent/memory/GuardedCompactionFactory.java</span><br><span class="tag t-new">新增 81 行</span></td><td>守卫工厂。<code>create()</code> 统一构造守卫（主 Agent 与领域 Agent 共用）、<code>sdkNeverTrigger()</code> 产出 SDK 侧永不触发配置。</td></tr>
+      <tr><td><span class="path">agent/memory/GuardedCompactionMiddleware.java</span><br><span class="tag t-new">+53 行</span></td><td>补 4 个 Micrometer counter；<code>recordReject(cause)</code> 按有界 cause 标签计数；新增 8 参兼容构造器（单测用 SimpleMeterRegistry）。</td></tr>
+      <tr><td><span class="path">agent/DomainAgentRegistry.java</span> / <span class="path">agent/HarnessAgentRuntime.java</span></td><td>装配改造：领域 Agent 挂守卫 + 冷启动恢复（<code>AtomicReference</code> 延迟取 WorkspaceManager）；主 Agent 改走工厂。</td></tr>
+      <tr><td><span class="path">service/impl/TurnServiceImpl.java</span> / <span class="path">TurnChatServiceImpl.java</span></td><td>两个执行体挂看门狗；失权时恢复租户身份后 CAS 收口本轮；<b>finally 先停看门狗再释放租约</b>。</td></tr>
+      <tr><td><span class="path">repository/TurnRepository.java</span></td><td>新增 <code>findRecentSucceeded(sessionId, tenantId, limit)</code>：倒序取最近 N 条再内存反转成正序；租户条件由拦截器注入。</td></tr>
+      <tr><td><span class="path">config/AiCsProperties.java</span> / <span class="path">application.yml</span></td><td>新增 <code>Context</code> 配置段：<code>recovery-turn-limit=10</code>、<code>agent-state-idle-ttl-hours=48</code>、<code>ttl-scan-interval-seconds=300</code>、<code>lease-renew-ratio=0.333</code>。</td></tr>
+      <tr><td colspan="2" style="background:var(--teal-bg);color:var(--teal-ink);font-weight:700">② customer-service-agent（今日无改动）</td></tr>
+      <tr><td><span class="path">agent/CompactionBenefitGuard.java</span></td><td><b>核心</b>：<code>SnapshotMw</code>(order=2) 快照 + <code>GuardMw</code>(order=0) 收益校验/还原；<code>withDefaults()</code> 硬编码 0.7 与失败占位串。</td></tr>
+      <tr><td><span class="path">service/impl/ChatServiceImpl.java:119-168</span></td><td><b>本版查出问题</b>：会话租约固定 TTL 无续期；释放用裸 <code>delete</code> 不校验 token；释放发生在异步线程 finally。</td></tr>
+      <tr><td><span class="path">config/TtlAgentStateStore.java</span></td><td>装饰 <code>RedisAgentStateStore</code>，每次 save/get 后刷新 TTL（滑动过期）。<b>无 MySQL 恢复路径</b>。</td></tr>
+      <tr><td colspan="2" style="background:var(--purple-bg);color:var(--purple-ink);font-weight:700">③ agent-learning（今日新增，未提交）</td></tr>
+      <tr><td><span class="path">token/TokenCounter.java</span><br><span class="tag t-new">新增 98 行</span></td><td>jtokkit 调用前精确计数。<code>count / countMessages / countTools</code>；<code>@PostConstruct</code> 解析编码，未知编码名启动即失败；每条消息 +8 保守开销。</td></tr>
+      <tr><td><span class="path">token/TokenBudgetMiddleware.java</span><br><span class="tag t-new">新增 71 行</span></td><td><code>onReasoning</code> 准入。超限返回 <code>Flux.error</code> 且不调用 next（fail-closed）；<code>enabled=false</code> 完全透传。</td></tr>
+      <tr><td><span class="path">config/TokenBudgetProperties.java</span><br><span class="tag t-new">新增 51 行</span></td><td>四条启动校验：上限为正、<code>maxHistoryTokens &lt; maxInputTokens</code>、encoding 非空。</td></tr>
+      <tr><td><span class="path">exception/TokenBudgetExceededException.java</span><br><span class="tag t-new">新增 42 行</span></td><td>带 <code>actualTokens / limitTokens</code>，文案可操作。</td></tr>
+      <tr><td><span class="path">agent/AgentRuntime.java</span><br><span class="tag t-new">+104 行</span></td><td><code>compactHistory</code> 改双约束；新增 <code>messagesToDropForTokenBudget</code>（找最早满足预算的 USER 起点，都不满足返回 size 表示放弃）与 <code>firstUserAtOrAfter</code>（裁剪落问答边界）。</td></tr>
+      <tr><td><span class="path">controller/ApiExceptionHandler.java</span> / <span class="path">service/impl/ConversationServiceImpl.java</span></td><td>413 映射；token 超限走独立文案且 <code>retryable=false</code>。<b>§5.1 的重建后强制裁剪落在 <code>ConversationServiceImpl.askStream</code></b>。</td></tr>
+      <tr><td><span class="path">src/test/**</span>（4 类 16 单测）</td><td><code>TokenCounterTest</code>(6) / <code>TokenBudgetMiddlewareTest</code>(3) / <code>TokenBudgetPropertiesTest</code>(4) / <code>AgentRuntimeCompactionTest</code>(3)，全部通过。</td></tr>
+    </tbody>
+  </table>
+
+  <div class="foot">
+    文档性质：源码事实还原 + 三工程横向对比 + 真实 E2E 验证 + 打分与选型结论，所有结论均标注文件:行号或实测数据。<br>
+    工程路径：<span class="path">/Users/yingweihua/WorkBuddy/ai-cs-platform</span>（HEAD <code>feat/ltm-compliance-and-continuity</code>，含今日提交 <code>e3b3946</code>）、<span class="path">/Users/yingweihua/WorkBuddy/customer-service-agent</span>（非 git 仓库，按文件时间核实今日无改动）、<span class="path">/Users/yingweihua/WorkBuddy/agent-learning</span>（<code>stage3 / ae8ec02</code> + 今日未提交改动）。<br>
+    v1 报告保留在 <span class="path">docs/短期记忆方案对比-三工程-2026-12-12.html</span> 供对照。生成于 2026-12-12 13:30。
+  </div>
+
+</div>
+</body>
+</html>

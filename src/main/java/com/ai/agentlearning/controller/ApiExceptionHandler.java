@@ -4,6 +4,7 @@ import com.ai.agentlearning.exception.ConversationNotFoundException;
 import com.ai.agentlearning.exception.LockUnavailableException;
 import com.ai.agentlearning.exception.RequestConflictException;
 import com.ai.agentlearning.exception.SessionBusyException;
+import com.ai.agentlearning.exception.TokenBudgetExceededException;
 import io.agentscope.core.state.ConcurrentSessionModificationException;
 import java.util.Map;
 import org.springframework.http.HttpStatus;
@@ -94,6 +95,24 @@ public class ApiExceptionHandler {
     @ExceptionHandler(LockUnavailableException.class)
     public ResponseEntity<Map<String, String>> handleLockUnavailable(LockUnavailableException exception) {
         return error(HttpStatus.SERVICE_UNAVAILABLE, "会话服务暂时不可用，请稍后重试");
+    }
+
+    /**
+     * 将输入 token 超限作为 HTTP 413（Content Too Large）返回。
+     *
+     * <p>413 比 400 更精确地表达"请求体过大"；虽然超限通常发生在 SSE 流内的 onReasoning
+     * 阶段（此时已经发出 200，走 SSE error 事件），但保留同步阶段的映射——一旦将来把
+     * 准入前移到首帧之前，或中间件在冷流订阅前被触发，仍能以正确状态码响应。
+     *
+     * <p>超限是确定性的（同一输入必然再次超限），因此不带 retryable 提示，调用方应精简输入。
+     *
+     * @param exception token 预算超限异常
+     * @return 413 响应
+     */
+    @ExceptionHandler(TokenBudgetExceededException.class)
+    public ResponseEntity<Map<String, String>> handleTokenBudgetExceeded(
+            TokenBudgetExceededException exception) {
+        return error(HttpStatus.PAYLOAD_TOO_LARGE, exception.getMessage());
     }
 
     /** 将 UUID 或分页参数格式错误作为 HTTP 400 返回。 */
