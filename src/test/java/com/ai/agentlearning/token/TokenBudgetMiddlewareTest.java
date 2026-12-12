@@ -2,6 +2,7 @@ package com.ai.agentlearning.token;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -10,10 +11,19 @@ import static org.mockito.Mockito.when;
 
 import com.ai.agentlearning.config.TokenBudgetProperties;
 import com.ai.agentlearning.exception.TokenBudgetExceededException;
+import io.agentscope.core.ReActAgent;
 import io.agentscope.core.agent.Agent;
 import io.agentscope.core.agent.RuntimeContext;
 import io.agentscope.core.event.AgentEvent;
+import io.agentscope.core.message.Msg;
+import io.agentscope.core.message.MsgRole;
+import io.agentscope.core.message.TextBlock;
 import io.agentscope.core.middleware.ReasoningInput;
+import io.agentscope.core.model.ChatResponse;
+import io.agentscope.core.model.Model;
+import io.agentscope.core.state.AgentState;
+import io.agentscope.core.state.InMemoryAgentStateStore;
+import java.time.Duration;
 import java.util.List;
 import java.util.function.Function;
 import org.junit.jupiter.api.BeforeEach;
@@ -98,6 +108,52 @@ class TokenBudgetMiddlewareTest {
                 })
                 .verify();
         verify(next, never()).apply(any());
+    }
+
+    @Test
+    void oversizedHistoryDoesNotBlockAnOtherwiseValidQuestion() {
+        Msg system = Msg.builder().role(MsgRole.SYSTEM).textContent("系统提示").build();
+        Msg oldQuestion = Msg.builder().role(MsgRole.USER).textContent("以前的问题").build();
+        Msg oldAnswer = Msg.builder().role(MsgRole.ASSISTANT).textContent("很长的旧回答").build();
+        Msg question = Msg.builder().role(MsgRole.USER).textContent("继续").build();
+        var original = new ReasoningInput(List.of(system, oldQuestion, oldAnswer, question), List.of(), null);
+        when(properties.maxHistoryTokens()).thenReturn(80);
+        when(counter.countMessages(original.messages())).thenReturn(250);
+        when(counter.countMessages(List.of(system, question))).thenReturn(25);
+        when(counter.countMessages(List.of(oldQuestion, oldAnswer))).thenReturn(225);
+
+        StepVerifier.create(middleware.onReasoning(mock(Agent.class), RuntimeContext.empty(), original, next))
+                .verifyComplete();
+
+        verify(next).apply(new ReasoningInput(List.of(system, question), List.of(), null));
+        assertEquals(4, original.messages().size());
+    }
+
+    @Test
+    void realAgentScopeReceivesSummaryWithoutWritingItAsAnotherTurn() {
+        when(properties.enabled()).thenReturn(false);
+        Model model = mock(Model.class);
+        when(model.getModelName()).thenReturn("test-model");
+        when(model.stream(any(), any(), any())).thenAnswer(call -> {
+            List<Msg> messages = call.getArgument(0);
+            assertEquals(List.of(MsgRole.SYSTEM, MsgRole.ASSISTANT, MsgRole.USER),
+                    messages.stream().map(Msg::getRole).toList());
+            assertTrue(messages.get(1).getTextContent().contains("项目青竹"));
+            assertEquals("项目叫什么？", messages.getLast().getTextContent());
+            return Flux.just(new ChatResponse("response",
+                    List.of(TextBlock.builder().text("青竹").build()), null, null, "stop"));
+        });
+        var store = new InMemoryAgentStateStore();
+        var agent = ReActAgent.builder().name("test").sysPrompt("简明作答")
+                .model(model).stateStore(store).middleware(middleware).build();
+        var context = RuntimeContext.builder().userId("u").sessionId("s")
+                .put(TokenBudgetMiddleware.CONVERSATION_SUMMARY, "项目青竹").build();
+
+        agent.streamEvents("项目叫什么？", context).blockLast(Duration.ofSeconds(5));
+
+        AgentState saved = store.get("u", "s", "agent_state", AgentState.class).orElseThrow();
+        assertEquals(List.of("项目叫什么？", "青竹"),
+                saved.getContext().stream().map(Msg::getTextContent).toList());
     }
 
     /** 预算关闭时完全透传，即使"计数超限"也不拦截——用于灰度对照。 */
