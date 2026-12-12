@@ -45,6 +45,13 @@ agent:
     redis-url: ${AGENT_REDIS_URL:redis://localhost:6379}
     state-ttl: ${AGENT_STATE_TTL:48h}
     max-history-messages: ${AGENT_MAX_HISTORY_MESSAGES:20}
+    summary:
+      enabled: ${AGENT_MEMORY_SUMMARY_ENABLED:true}
+      max-tokens: ${AGENT_MEMORY_SUMMARY_MAX_TOKENS:512}
+      batch-turns: ${AGENT_MEMORY_SUMMARY_BATCH_TURNS:8}
+      timeout: ${AGENT_MEMORY_SUMMARY_TIMEOUT:8s}
+      failure-limit: ${AGENT_MEMORY_SUMMARY_FAILURE_LIMIT:3}
+      cooldown: ${AGENT_MEMORY_SUMMARY_COOLDOWN:1h}
   concurrency:
     # 会话锁单次租约。租约是防止进程崩溃后永久占死会话的兜底，正常路径由看门狗续期，
     # 因此不需要覆盖单轮模型调用的 P99。

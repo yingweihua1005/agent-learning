@@ -24,6 +24,16 @@ public class ConversationSession {
     /** 当前允许提交最终回答的轮次；由轮次创建事务设置，成功提交时清除。 */
     private String activeTurnId;
 
+    /** 供长会话接续的滚动摘要正文。 */
+    private String memorySummary;
+    /** 摘要已覆盖到的最后一个已完成轮次主键，作为原文恢复与增量摘要的游标。 */
+    private long memorySummaryThroughId;
+
+    /** 跨实例共享的连续摘要失败次数，达到阈值后进入冷却。 */
+    private int memorySummaryFailures;
+    /** 冷却期内不允许再尝试摘要的时刻，null 表示可立即尝试。 */
+    private LocalDateTime memorySummaryRetryAt;
+
     /** 会话创建时间。 */
     private LocalDateTime createdAt;
 

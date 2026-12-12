@@ -20,12 +20,16 @@ public class TokenBudgetExceededException extends RuntimeException {
     /**
      * 构造超限异常。
      *
+     * <p>文案明确区分于"历史挤占"：能走到准入拒绝，说明历史已被裁到只剩系统提示与本轮提问
+     * 仍超限，因此根因是<b>本轮提问本身过长</b>，不是历史太多。调用方据此引导用户精简提问，
+     * 而不是反复重试或清空会话。
+     *
      * @param actualTokens 实际输入 token 数
      * @param limitTokens  允许的上限
      */
     public TokenBudgetExceededException(int actualTokens, int limitTokens) {
-        super("输入内容过长：约 " + actualTokens + " token，超过上限 " + limitTokens
-                + "，请精简提问或开启新会话");
+        super("本轮提问过长：约 " + actualTokens + " token，超过上限 " + limitTokens
+                + "（历史已裁到最少），请精简本轮提问后重试");
         this.actualTokens = actualTokens;
         this.limitTokens = limitTokens;
     }

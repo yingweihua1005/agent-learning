@@ -9,6 +9,8 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.ai.agentlearning.agent.AgentRuntime;
+import com.ai.agentlearning.agent.ConversationSummary;
+import com.ai.agentlearning.agent.RollingSummary;
 import com.ai.agentlearning.concurrency.RedisLockService;
 import com.ai.agentlearning.concurrency.SessionLock;
 import com.ai.agentlearning.config.ConcurrencyProperties;
@@ -81,6 +83,11 @@ class ConversationServiceImplStateWriteTest {
         ConversationSessionRepository sessionRepository = mock(ConversationSessionRepository.class);
         when(sessionRepository.existsByUser(anyString(), anyString())).thenReturn(true);
 
+        when(sessionRepository.loadSummary(anyString(), anyString())).thenReturn(ConversationSummary.EMPTY);
+        RollingSummary rollingSummary = mock(RollingSummary.class);
+        when(rollingSummary.refresh(anyString(), anyString(), anyString(), any(), any()))
+                .thenReturn(Mono.just(ConversationSummary.EMPTY));
+        setField("rollingSummary", rollingSummary);
         setField("agentRuntime", runtime);
         setField("sessionRepository", sessionRepository);
         setField("turnRepository", turnRepository);
@@ -122,7 +129,7 @@ class ConversationServiceImplStateWriteTest {
     @Test
     @DisplayName("token 准入拒绝时保留待提交标记")
     void keepsDirtyMarkWhenTokenRejected() {
-        when(runtime.streamEvents(anyString(), anyString(), anyString()))
+        when(runtime.streamEvents(anyString(), anyString(), anyString(), any()))
                 .thenReturn(Flux.error(new TokenBudgetExceededException(68, 40)));
 
         service.askStream(request()).blockLast();
@@ -141,7 +148,7 @@ class ConversationServiceImplStateWriteTest {
     @DisplayName("已产生事件后出错时保留待提交标记")
     void keepsDirtyMarkWhenEventsObservedThenError() {
         AgentEvent event = mock(AgentEvent.class);
-        when(runtime.streamEvents(anyString(), anyString(), anyString()))
+        when(runtime.streamEvents(anyString(), anyString(), anyString(), any()))
                 .thenReturn(Flux.concat(Flux.just(event), Flux.error(new IllegalStateException("模型中断"))));
 
         service.askStream(request()).blockLast();
@@ -161,7 +168,7 @@ class ConversationServiceImplStateWriteTest {
     @Test
     @DisplayName("客户端断开时保留待提交标记")
     void keepsDirtyMarkOnCancel() {
-        when(runtime.streamEvents(anyString(), anyString(), anyString())).thenReturn(Flux.never());
+        when(runtime.streamEvents(anyString(), anyString(), anyString(), any())).thenReturn(Flux.never());
 
         StepVerifier.create(service.askStream(request()))
                 .expectNextMatches(chunk -> "start".equals(chunk.event()))
@@ -183,7 +190,7 @@ class ConversationServiceImplStateWriteTest {
     @Test
     @DisplayName("失败路径仍释放会话锁")
     void releasesLockOnFailure() {
-        when(runtime.streamEvents(anyString(), anyString(), anyString()))
+        when(runtime.streamEvents(anyString(), anyString(), anyString(), any()))
                 .thenReturn(Flux.error(new IllegalStateException("模型不可用")));
 
         service.askStream(request()).blockLast();
