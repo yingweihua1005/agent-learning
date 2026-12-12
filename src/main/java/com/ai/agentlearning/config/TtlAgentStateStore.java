@@ -1,5 +1,11 @@
 package com.ai.agentlearning.config;
 
+import com.ai.agentlearning.agent.OwnedStateStore;
+import com.ai.agentlearning.concurrency.SessionLock;
+import io.agentscope.core.util.JsonUtils;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import org.springframework.core.io.ClassPathResource;
 import io.agentscope.core.state.AgentStateStore;
 import io.agentscope.core.state.State;
 import io.agentscope.core.state.VersionedState;
@@ -18,7 +24,31 @@ import redis.clients.jedis.UnifiedJedis;
  * （分别是「不支持版本」「版本恒为 -1」「无条件覆盖并返回 -1」），装饰器如果只覆盖读写方法而
  * 不覆盖这三个，AgentScope 的 CAS 通道就会被静默关掉，{@code ConflictPolicy} 形同虚设。
  */
-final class TtlAgentStateStore implements AgentStateStore {
+final class TtlAgentStateStore implements OwnedStateStore {
+    private static final String SAVE_OWNED;
+
+    static {
+        try {
+            SAVE_OWNED = new ClassPathResource("redis/save-owned-state.lua")
+                    .getContentAsString(StandardCharsets.UTF_8);
+        } catch (IOException e) {
+            throw new ExceptionInInitializerError(e);
+        }
+    }
+
+    /** 与 AgentScope 2.0.5 的 V0 键布局及 JSON 编码一致。失败返回 SDK 的版本冲突标识。 */
+    @Override
+    public long saveOwned(String userId, String sessionId, String stateName, State state,
+            long expectedVersion, SessionLock lock) {
+        String slot = prefix + userId + "/" + sessionId;
+        String key = slot + ":" + stateName;
+        long result = (Long) jedis.eval(SAVE_OWNED,
+                List.of(lock.key(), key, key + VERSION_SUFFIX, slot + KEYS_SUFFIX),
+                List.of(lock.token(), Long.toString(expectedVersion), JsonUtils.getJsonCodec().toJson(state),
+                        stateName, Long.toString(ttlSeconds)));
+        return result < 0 ? AgentStateStore.UNVERSIONED : result;
+    }
+
 
     /** 乐观锁版本键相对状态键的后缀；与 RedisAgentStateStore 的 V0 键布局保持一致。 */
     private static final String VERSION_SUFFIX = ":ver";

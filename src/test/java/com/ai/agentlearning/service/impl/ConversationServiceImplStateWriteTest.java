@@ -2,6 +2,7 @@ package com.ai.agentlearning.service.impl;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.after;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.timeout;
@@ -20,6 +21,7 @@ import com.ai.agentlearning.exception.TokenBudgetExceededException;
 import com.ai.agentlearning.repository.ConversationSessionRepository;
 import com.ai.agentlearning.repository.TurnRepository;
 import com.ai.agentlearning.service.TurnTransactionService;
+import com.ai.agentlearning.entity.TurnExecution;
 import io.agentscope.core.event.AgentEvent;
 import java.lang.reflect.Field;
 import java.time.Duration;
@@ -59,6 +61,7 @@ class ConversationServiceImplStateWriteTest {
 
     /** mock 的轮次仓储：失败/中断收口不应真正落库。 */
     private TurnRepository turnRepository;
+    private TurnTransactionService transactionService;
 
     /** 测试用会话标识（必须是合法 UUID，否则会被 normalizeSessionId 拒绝）。 */
     private static final String SESSION = "1e89eb8f-81f3-41ac-b2fa-57dadd7131f8";
@@ -77,15 +80,16 @@ class ConversationServiceImplStateWriteTest {
         RedisLockService lockService = mock(RedisLockService.class);
         when(lockService.tryAcquire(anyString(), anyString())).thenReturn(lock);
 
-        TurnTransactionService transactionService = mock(TurnTransactionService.class);
-        when(transactionService.resolveSession(anyString(), any(), anyString(), anyString())).thenReturn(SESSION);
+        transactionService = mock(TurnTransactionService.class);
+        when(transactionService.begin(anyString(), eq(SESSION), eq(false), any(), eq(lock)))
+                .thenReturn(new TurnTransactionService.Admission(new TurnExecution(SESSION, "t", 2), null));
 
         ConversationSessionRepository sessionRepository = mock(ConversationSessionRepository.class);
         when(sessionRepository.existsByUser(anyString(), anyString())).thenReturn(true);
 
         when(sessionRepository.loadSummary(anyString(), anyString())).thenReturn(ConversationSummary.EMPTY);
         RollingSummary rollingSummary = mock(RollingSummary.class);
-        when(rollingSummary.refresh(anyString(), anyString(), anyString(), any(), any()))
+        when(rollingSummary.refresh(anyString(), any(), any(), any()))
                 .thenReturn(Mono.just(ConversationSummary.EMPTY));
         setField("rollingSummary", rollingSummary);
         setField("agentRuntime", runtime);
@@ -138,7 +142,7 @@ class ConversationServiceImplStateWriteTest {
         verify(lock, timeout(2000)).release();
         verify(lock, after(300).never()).finishStateWrite(anyString());
         // 失败轮次必须收口，不能停在 RUNNING。
-        verify(turnRepository, timeout(2000)).fail(anyString(), anyString(), anyString());
+        verify(transactionService, timeout(2000)).abort(anyString(), eq(new TurnExecution(SESSION, "t", 2)), eq(false), anyString());
     }
 
     /**
@@ -155,7 +159,7 @@ class ConversationServiceImplStateWriteTest {
 
         verify(lock, timeout(2000)).release();
         verify(lock, after(300).never()).finishStateWrite(anyString());
-        verify(turnRepository, timeout(2000)).fail(anyString(), anyString(), anyString());
+        verify(transactionService, timeout(2000)).abort(anyString(), eq(new TurnExecution(SESSION, "t", 2)), eq(false), anyString());
     }
 
     /**
@@ -178,7 +182,7 @@ class ConversationServiceImplStateWriteTest {
 
         verify(lock, timeout(2000)).release();
         verify(lock, after(300).never()).finishStateWrite(anyString());
-        verify(turnRepository, timeout(2000)).interrupt(anyString(), anyString(), anyString());
+        verify(transactionService, timeout(2000)).abort(anyString(), eq(new TurnExecution(SESSION, "t", 2)), eq(true), anyString());
     }
 
     /**

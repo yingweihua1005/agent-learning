@@ -23,6 +23,8 @@ public class ConversationSession {
 
     /** 当前允许提交最终回答的轮次；由轮次创建事务设置，成功提交时清除。 */
     private String activeTurnId;
+    /** 同一轮次内的执行版本，与 activeTurnId 同时更新。 */
+    private Integer activeAttemptNo;
 
     /** 供长会话接续的滚动摘要正文。 */
     private String memorySummary;

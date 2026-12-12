@@ -18,14 +18,18 @@ public class Turn {
     /** 对外使用的轮次 UUID。 */
     private String turnId;
 
-    /**
-     * 客户端提供的幂等键；同一 session 内相同取值的有效轮次只能有一条。
-     *
-     * <p>与 {@link #turnId} 的区别：{@code turnId} 由服务端每轮重新生成，客户端重试时会变；
-     * {@code requestId} 由客户端为「一次用户意图」生成，重试时不变。未提供时为 null，
-     * 此时该轮次没有幂等保护。
-     */
+    /** 同一用户下一次提问的幂等键，重试不释放。旧客户端可为空。 */
     private String requestId;
+    /** 按请求快照版本计算的业务摘要。 */
+    private String requestHash;
+    /** JSON 格式的扩展参数和版本，原文存于 userMessage。 */
+    private String requestPayload;
+    /** 最近一次执行的模型及非敏感配置。 */
+    private String modelName;
+    private String executionConfig;
+    /** 执行版本和本次执行开始时间。 */
+    private Integer attemptNo;
+    private LocalDateTime attemptStartedAt;
 
     /** 所属会话 UUID。 */
     private String sessionId;
@@ -39,7 +43,7 @@ public class Turn {
     /** Agent 最终回答；执行失败时为空。 */
     private String answer;
 
-    /** 轮次状态：RUNNING、SUCCEEDED、FAILED 或 INTERRUPTED。 */
+    /** 轮次状态：RUNNING、SUCCEEDED、FAILED 或 INTERRUPTED。非业务保留键为 LEGACY_BOUND、DELETED。 */
     private String status;
 
     /** 对用户脱敏后的失败原因。 */

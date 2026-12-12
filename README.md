@@ -23,13 +23,42 @@ Java 包名为 `com.ai.agentlearning`。工程按 `controller`、`service`/`serv
 ```sql
 CREATE DATABASE agent_learning CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
 CREATE USER 'agent_learning'@'localhost' IDENTIFIED BY '请替换为本地密码';
-GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, INDEX, REFERENCES
+GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, INDEX, REFERENCES, DROP, CREATE TEMPORARY TABLES
     ON agent_learning.* TO 'agent_learning'@'localhost';
 ```
 
 生产环境建议把应用运行账号和 Flyway 迁移账号分开，并通过部署环境的密钥管理注入密码。
 
-V4 迁移会增加请求绑定表和会话当前执行轮次字段，并调整请求键的数据库排序规则。请求绑定独立于执行尝试，即使模型调用失败，也会保留原请求对应的会话和提问摘要。升级时先完成迁移；线上部署需根据表大小评估 `ALTER TABLE` 的执行窗口。请求绑定表的留存应纳入部署的数据清理策略。V5 给会话表加上滚动摘要、覆盖游标和失败冷却字段。已有会话从空摘要开始，后续按批次生成。
+### 轮次升级与发布
+
+空库启动时 Flyway 自动初始化到 V8。已有 V5 数据库需要先离线迁移，应用启动不会直接删除旧请求表。V1 至 V4 的实例请先使用旧版应用升级至 V5。请让迁移账号持有上面的建表、临时表、索引及删表权限，运行账号仅授予所需读写权限。
+
+1. 停止写入，排空运行中的提问，停止全部旧实例和定时任务。备份整个库并验证恢复，记录会话数、历史轮次数、绑定数和摘要游标。评估 MySQL DDL 锁表时间和回填容量。
+2. 在项目根目录使用 JDK 21 执行下列命令。先通过部署环境设置 AGENT_DB_URL（完整 JDBC URL）、AGENT_DB_USERNAME、AGENT_DB_PASSWORD。工具只接受明确的目标版本。先在恢复库演练。
+
+```bash
+mvn package
+unzip -qo target/agent-learning-*.jar 'BOOT-INF/lib/*' -d target/turn-migration
+javac -proc:none -cp 'target/turn-migration/BOOT-INF/lib/*' -d target/turn-migration scripts/TurnMigrate.java
+java -cp 'target/turn-migration:target/turn-migration/BOOT-INF/lib/*' TurnMigrate 7
+```
+
+3. V6 扩表并阻断运行中、重复键、归属和摘要冲突。独立工具默认每批 500 条，支持 -Dturn.batchSize=500 调整。若在 V6 完成后的预回填阶段中断，核实 Flyway 无失败迁移后可再次执行 TurnMigrate 7。V7 将旧数据按 v0 原文 SHA-256 回填，无法直接对应的存活请求键记为 LEGACY_BOUND。用目标库执行 [核验 SQL](scripts/verify_turn_migration.sql)，要求各类 invalid 为零，合计等于旧绑定总数，原问答、主键及摘要游标一致。
+4. 保持停写，核对通过后再执行下列命令。V8 复核绑定后删除 agent_question_request。确认 Flyway 版本、历史数据及索引后，启动新版本并开放流量。
+
+```bash
+java -cp 'target/turn-migration:target/turn-migration/BOOT-INF/lib/*' TurnMigrate 8
+```
+
+MySQL DDL 无法整体回滚。切换前异常应保留现场、恢复已验证的备份并使用旧版本。开放写入后须停写并对账新增数据，不能直接用升级前的备份覆盖。不要把旧版本应用指向 V8 数据库。
+
+### 轮次与幂等约定
+
+- 客户端每次新提问生成 requestId。MySQL 在用户范围内对 request_id 唯一约束，区分大小写。首帧丢失时即使没有 sessionId，同键仍可找回已受理的提问。未提供 requestId 时每次都创建新轮次。
+- 续聊先确认会话归属。成功请求重放时直接返回答案，正在处理返回 409 SESSION_BUSY。修改提问或改用其他会话返回 409 REQUEST_CONFLICT。失败或中断后可用原键重试，复用 turn_id、原行 id 和创建时间，递增 attempt_no。若已有后续成功轮次，则须换新键提交，防止历史和摘要游标错位。
+- 新轮次用 v1 请求摘要，保留 user_message 原文和 request_payload 扩展快照。目前只受理文本。model_name、execution_config、attempt_started_at 记录最近一次执行配置与开始时间。历史未知参数为空。幂等保证业务轮次去重，无法保证上游只计费一次。
+- LEGACY_BOUND 首次合法重试时在同一事务内转为最新业务行。删除会话会清除问答内容及执行快照，保留 DELETED 请求键，重放返回 404。这两类保留键没有 turn_id。统计业务轮次时使用 COUNT(turn_id)，展示和记忆只查询 SUCCEEDED。
+- 测试命令和覆盖范围见 [自测报告](docs/turn-request-e2e-report.md)。
 
 ## 配置并启动
 
@@ -73,7 +102,7 @@ mvn spring-boot:run
 ```text
 POST /api/ask
     ↓
-绑定请求键并找回或创建会话，持有会话锁后登记本轮 RUNNING
+校验会话归属并按用户与请求键查重，已成功则回放。持会话锁后事务内创建或重启 RUNNING 轮次
     ↓
 读取持久摘要，检查 Redis AgentState 和上轮待提交标记
     ├─ 状态可复用：沿用 Redis 的近期问答

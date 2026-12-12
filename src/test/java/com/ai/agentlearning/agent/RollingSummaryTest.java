@@ -9,6 +9,7 @@ import com.ai.agentlearning.config.RollingSummaryProperties;
 import com.ai.agentlearning.config.TokenBudgetProperties;
 import com.ai.agentlearning.concurrency.SessionLock;
 import com.ai.agentlearning.entity.Turn;
+import com.ai.agentlearning.entity.TurnExecution;
 import com.ai.agentlearning.repository.ConversationSessionRepository;
 import com.ai.agentlearning.repository.TurnRepository;
 import com.ai.agentlearning.token.TokenCounter;
@@ -64,10 +65,10 @@ class RollingSummaryTest {
         var old = new ConversationSummary("用户在咨询退款。", 2, 0, null);
         var expected = new ConversationSummary("退款订单 3008，预算 3 万。", 9, 0, null);
         when(model.stream(any(), any(), any())).thenReturn(Flux.just(response(expected.text())));
-        when(sessions.saveSummary("u", "s", "active", 2, expected)).thenReturn(true);
+        when(sessions.saveSummary("u", new TurnExecution("s", "active", 2), 2, expected)).thenReturn(true);
 
-        assertEquals(expected, service.refresh("u", "s", "active", old, lock).block());
-        verify(sessions).saveSummary("u", "s", "active", 2, expected);
+        assertEquals(expected, service.refresh("u", new TurnExecution("s", "active", 2), old, lock).block());
+        verify(sessions).saveSummary("u", new TurnExecution("s", "active", 2), 2, expected);
     }
 
     @Test
@@ -76,8 +77,8 @@ class RollingSummaryTest {
         var failure = new ConversationSummary(old.text(), 2, 1, null);
         when(model.stream(any(), any(), any())).thenReturn(Flux.error(new IllegalStateException()));
 
-        assertEquals(old, service.refresh("u", "s", "active", old, lock).block());
-        verify(sessions).saveSummary("u", "s", "active", 2, failure);
+        assertEquals(old, service.refresh("u", new TurnExecution("s", "active", 2), old, lock).block());
+        verify(sessions).saveSummary("u", new TurnExecution("s", "active", 2), 2, failure);
     }
 
     @Test
@@ -86,7 +87,7 @@ class RollingSummaryTest {
         when(model.stream(any(), any(), any())).thenReturn(Flux.just(response("退款订单 3008。")));
         when(lock.isOwner()).thenReturn(true, false);
 
-        assertEquals(old, service.refresh("u", "s", "active", old, lock).block());
+        assertEquals(old, service.refresh("u", new TurnExecution("s", "active", 2), old, lock).block());
         verifyNoInteractions(sessions);
     }
 

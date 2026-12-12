@@ -45,8 +45,9 @@ public class ApiExceptionHandler {
      * @return 409 响应
      */
     @ExceptionHandler(SessionBusyException.class)
-    public ResponseEntity<Map<String, String>> handleSessionBusy(SessionBusyException exception) {
-        return error(HttpStatus.CONFLICT, exception.getMessage());
+    public ResponseEntity<Map<String, Object>> handleSessionBusy(SessionBusyException exception) {
+        return ResponseEntity.status(HttpStatus.CONFLICT).contentType(MediaType.APPLICATION_JSON)
+                .body(Map.of("code", "SESSION_BUSY", "message", exception.getMessage(), "retryable", true));
     }
 
     /**
@@ -62,7 +63,7 @@ public class ApiExceptionHandler {
     @ExceptionHandler(RequestConflictException.class)
     public ResponseEntity<Map<String, Object>> handleRequestConflict(RequestConflictException exception) {
         return ResponseEntity.status(HttpStatus.CONFLICT).contentType(MediaType.APPLICATION_JSON)
-                .body(Map.of("message", exception.getMessage(), "retryable", false));
+                .body(Map.of("code", "REQUEST_CONFLICT", "message", exception.getMessage(), "retryable", false));
     }
 
     /**

@@ -5,6 +5,7 @@ import com.ai.agentlearning.config.MemoryProperties;
 import com.ai.agentlearning.config.RollingSummaryProperties;
 import com.ai.agentlearning.config.TokenBudgetProperties;
 import com.ai.agentlearning.entity.Turn;
+import com.ai.agentlearning.entity.TurnExecution;
 import com.ai.agentlearning.repository.ConversationSessionRepository;
 import com.ai.agentlearning.repository.TurnRepository;
 import com.ai.agentlearning.token.TokenCounter;
@@ -84,14 +85,14 @@ public class RollingSummary {
      * 失锁后写回会覆盖新持有者的进度，因此宁可放弃本次摘要。
      *
      * @param userId        用户标识
-     * @param sessionId     会话标识
-     * @param activeTurnId  本轮轮次标识，作为摘要检查点的写入归属
+     * @param execution     当前轮次和执行版本
      * @param existing      当前已持久化的摘要检查点
      * @param lock          本轮会话锁，用于写入前的归属校验
      * @return 本轮生效的摘要检查点，恒非空
      */
-    public Mono<ConversationSummary> refresh(String userId, String sessionId, String activeTurnId,
+    public Mono<ConversationSummary> refresh(String userId, TurnExecution execution,
             ConversationSummary existing, SessionLock lock) {
+        String sessionId = execution.sessionId();
         // 开关关闭或处于失败冷却期：直接沿用旧检查点，不产生任何模型调用。
         if (!settings.enabled() || (existing.retryAt() != null && existing.retryAt().isAfter(LocalDateTime.now()))) {
             return Mono.just(existing);
@@ -107,14 +108,14 @@ public class RollingSummary {
                             .map(text -> {
                                 ConversationSummary updated = new ConversationSummary(text, batch.throughId(), 0, null);
                                 if (lock.isOwner() && sessions.saveSummary(
-                                        userId, sessionId, activeTurnId, existing.throughTurnId(), updated)) {
+                                        userId, execution, existing.throughTurnId(), updated)) {
                                     metrics.counter("agent.memory.summary", "result", "saved").increment();
                                     return updated;
                                 }
                                 return existing;
                             })
                             .onErrorResume(error -> {
-                                recordFailure(userId, sessionId, activeTurnId, existing, lock, error);
+                                recordFailure(userId, execution, existing, lock, error);
                                 return Mono.just(existing);
                             });
                 })
@@ -289,23 +290,22 @@ public class RollingSummary {
      * 只有在仍持有会话锁时才写回，防止覆盖新持有者的游标。
      *
      * @param userId    用户标识
-     * @param sessionId 会话标识
-     * @param turnId    本轮轮次标识
+     * @param execution 当前执行版本
      * @param existing  失败前的检查点（游标保持不变）
      * @param lock      会话锁，写回前校验归属
      * @param error     触发失败的异常，仅用于日志分类
      */
-    private void recordFailure(String userId, String sessionId, String turnId, ConversationSummary existing,
+    private void recordFailure(String userId, TurnExecution execution, ConversationSummary existing,
             SessionLock lock, Throwable error) {
         // 带上 message：失败多由输出超限或压缩收益不足引起，只有类型无法定位是哪种阈值。
         LOGGER.warn("滚动摘要失败，保留上一版，sessionId={}, type={}, reason={}",
-                sessionId, error.getClass().getSimpleName(), error.getMessage());
+                execution.sessionId(), error.getClass().getSimpleName(), error.getMessage());
         metrics.counter("agent.memory.summary", "result", "failed").increment();
         if (lock.isOwner()) {
             int failures = existing.retryAt() == null ? existing.failures() + 1 : 1;
             LocalDateTime retryAt = failures >= settings.failureLimit()
                     ? LocalDateTime.now().plus(settings.cooldown()) : null;
-            sessions.saveSummary(userId, sessionId, turnId, existing.throughTurnId(),
+            sessions.saveSummary(userId, execution, existing.throughTurnId(),
                     new ConversationSummary(existing.text(), existing.throughTurnId(), failures, retryAt));
         }
     }

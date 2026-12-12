@@ -1,6 +1,6 @@
 package com.ai.agentlearning.config;
 
-import io.agentscope.core.state.AgentStateStore;
+import com.ai.agentlearning.agent.OwnedStateStore;
 import io.agentscope.extensions.redis.state.RedisAgentStateStore;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
@@ -26,7 +26,7 @@ public class MemoryConfiguration {
      * 固定键前缀用于隔离本应用与 Redis 中其他业务的数据。
      */
     @Bean
-    AgentStateStore agentStateStore(JedisPooled jedis, MemoryProperties properties) {
+    OwnedStateStore agentStateStore(JedisPooled jedis, MemoryProperties properties) {
         String keyPrefix = "agent-learning:state:";
         RedisAgentStateStore redisStore = RedisAgentStateStore.builder()
                 .jedisClient(jedis)

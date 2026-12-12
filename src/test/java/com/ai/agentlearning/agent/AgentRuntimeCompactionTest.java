@@ -17,7 +17,7 @@ import io.agentscope.core.ReActAgent;
 import io.agentscope.core.message.Msg;
 import io.agentscope.core.message.MsgRole;
 import io.agentscope.core.state.AgentState;
-import io.agentscope.core.state.AgentStateStore;
+import com.ai.agentlearning.concurrency.SessionLock;
 import io.agentscope.core.state.VersionedState;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.lang.reflect.Field;
@@ -40,7 +40,8 @@ class AgentRuntimeCompactionTest {
     private AgentRuntime runtime;
 
     /** mock 状态存储：返回构造的历史，并捕获裁剪后写回的状态。 */
-    private AgentStateStore store;
+    private OwnedStateStore store;
+    private final SessionLock lock = mock(SessionLock.class);
 
     /** 真实计量器，用于断言裁剪结果落入预算。 */
     private TokenCounter counter;
@@ -58,7 +59,7 @@ class AgentRuntimeCompactionTest {
     @BeforeEach
     void setUp() throws Exception {
         runtime = new AgentRuntime();
-        store = mock(AgentStateStore.class);
+        store = mock(OwnedStateStore.class);
         counter = new TokenCounter();
         Field counterProps = TokenCounter.class.getDeclaredField("properties");
         counterProps.setAccessible(true);
@@ -75,8 +76,8 @@ class AgentRuntimeCompactionTest {
         // Counter 在 @PostConstruct 里注册，必须显式调用（单测不走 Spring 容器）。
         runtime.init();
 
-        // saveIfVersion 默认返回成功版本号（UNVERSIONED = -1 表示失败）。
-        when(store.saveIfVersion(anyString(), anyString(), anyString(), any(), anyLong())).thenReturn(1L);
+        // saveOwned 默认返回成功版本号（UNVERSIONED = -1 表示失败）。
+        when(store.saveOwned(anyString(), anyString(), anyString(), any(), anyLong(), any())).thenReturn(1L);
     }
 
     /** 读取某个 result 标签下的裁剪计数。 */
@@ -109,9 +110,9 @@ class AgentRuntimeCompactionTest {
         }
         stubState(context);
 
-        runtime.compactHistory(USER, SESSION);
+        runtime.compactHistory(USER, SESSION, lock);
 
-        verify(store, never()).saveIfVersion(anyString(), anyString(), anyString(), any(), anyLong());
+        verify(store, never()).saveOwned(anyString(), anyString(), anyString(), any(), anyLong(), any());
         assertEquals(0.0, count("trimmed"), "预算内不应计入裁剪");
     }
 
@@ -127,10 +128,10 @@ class AgentRuntimeCompactionTest {
         }
         stubState(context);
 
-        runtime.compactHistory(USER, SESSION);
+        runtime.compactHistory(USER, SESSION, lock);
 
         ArgumentCaptor<AgentState> captor = ArgumentCaptor.forClass(AgentState.class);
-        verify(store).saveIfVersion(anyString(), anyString(), anyString(), captor.capture(), anyLong());
+        verify(store).saveOwned(anyString(), anyString(), anyString(), captor.capture(), anyLong(), any());
         List<Msg> saved = captor.getValue().contextMutable();
         assertTrue(saved.size() < context.size(), "裁剪后消息数应减少");
         assertTrue(saved.size() > 0, "不应裁成空上下文");
@@ -149,10 +150,10 @@ class AgentRuntimeCompactionTest {
         context.add(msg(MsgRole.ASSISTANT, "短回答"));
         stubState(context);
 
-        runtime.compactHistory(USER, SESSION);
+        runtime.compactHistory(USER, SESSION, lock);
 
         ArgumentCaptor<AgentState> captor = ArgumentCaptor.forClass(AgentState.class);
-        verify(store).saveIfVersion(anyString(), anyString(), anyString(), captor.capture(), anyLong());
+        verify(store).saveOwned(anyString(), anyString(), anyString(), captor.capture(), anyLong(), any());
         assertTrue(captor.getValue().contextMutable().isEmpty());
         assertEquals(1.0, count("trimmed"));
     }
@@ -174,9 +175,9 @@ class AgentRuntimeCompactionTest {
         }
         stubState(context);
 
-        runtime.compactHistory(USER, SESSION);
+        runtime.compactHistory(USER, SESSION, lock);
 
-        verify(store, never()).saveIfVersion(anyString(), anyString(), anyString(), any(), anyLong());
+        verify(store, never()).saveOwned(anyString(), anyString(), anyString(), any(), anyLong(), any());
         assertEquals(1.0, count("skipped_no_user_boundary"), "应计入缺少 USER 裁剪边界");
         assertEquals(0.0, count("skipped_token_unsatisfiable"), "token 未超预算，不应记为预算不可满足");
     }

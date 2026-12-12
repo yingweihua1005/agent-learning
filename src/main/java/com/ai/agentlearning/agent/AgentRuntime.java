@@ -1,5 +1,6 @@
 package com.ai.agentlearning.agent;
 
+import com.ai.agentlearning.concurrency.SessionLock;
 import com.ai.agentlearning.config.MemoryProperties;
 import com.ai.agentlearning.config.TokenBudgetProperties;
 import com.ai.agentlearning.token.TokenBudgetMiddleware;
@@ -36,7 +37,7 @@ public class AgentRuntime {
 
     /** 持久化 AgentState 的 Redis 存储。 */
     @Resource
-    private AgentStateStore agentStateStore;
+    private OwnedStateStore agentStateStore;
 
     /** 短期记忆上下文长度配置。 */
     @Resource
@@ -128,7 +129,7 @@ public class AgentRuntime {
      * @throws ConcurrentSessionModificationException 恢复期间状态被其他写入者改动
      */
     public void restoreState(String userId, String sessionId, boolean rebuild,
-            Supplier<List<AgentContextMessage>> loadHistory) {
+            Supplier<List<AgentContextMessage>> loadHistory, SessionLock lock) {
         VersionedState<AgentState> cached = agentStateStore.getVersioned(
                 userId, sessionId, AGENT_STATE_NAME, AgentState.class);
         if (cached.isPresent() && !rebuild) {
@@ -148,8 +149,8 @@ public class AgentRuntime {
         agent.clearStateCache(userId, sessionId);
         // expected 用读取时拿到的版本号（状态不存在时为 0）。Redis 侧的 Lua 脚本会先比对
         // 当前版本再写入，因此「读不到 → 写」这个 check-then-act 窗口被收成了原子操作。
-        long newVersion = agentStateStore.saveIfVersion(
-                userId, sessionId, AGENT_STATE_NAME, restoredState, cached.version());
+        long newVersion = agentStateStore.saveOwned(
+                userId, sessionId, AGENT_STATE_NAME, restoredState, cached.version(), lock);
         if (newVersion == AgentStateStore.UNVERSIONED) {
             // 状态已被别的写入者创建。直接失败而不是重试：调用方（会话锁持有者）
             // 会把这一轮收口为失败并返回 409，比覆盖别人的上下文安全。
@@ -197,7 +198,7 @@ public class AgentRuntime {
      * @param sessionId 会话标识
      * @throws ConcurrentSessionModificationException 裁剪期间状态被其他写入者改动
      */
-    public void compactHistory(String userId, String sessionId) {
+    public void compactHistory(String userId, String sessionId, SessionLock lock) {
         VersionedState<AgentState> versioned = agentStateStore.getVersioned(
                 userId, sessionId, AGENT_STATE_NAME, AgentState.class);
         if (!versioned.isPresent()) {
@@ -245,8 +246,8 @@ public class AgentRuntime {
             return;
         }
         context.subList(0, newStart).clear();
-        long newVersion = agentStateStore.saveIfVersion(
-                userId, sessionId, AGENT_STATE_NAME, state, versioned.version());
+        long newVersion = agentStateStore.saveOwned(
+                userId, sessionId, AGENT_STATE_NAME, state, versioned.version(), lock);
         if (newVersion == AgentStateStore.UNVERSIONED) {
             throw new ConcurrentSessionModificationException(
                     userId, sessionId, AGENT_STATE_NAME, versioned.version());

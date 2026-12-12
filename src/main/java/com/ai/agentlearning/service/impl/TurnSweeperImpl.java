@@ -5,6 +5,9 @@ import com.ai.agentlearning.concurrency.SessionLock;
 import com.ai.agentlearning.config.ConcurrencyProperties;
 import com.ai.agentlearning.repository.TurnRepository;
 import com.ai.agentlearning.service.TurnSweeper;
+import com.ai.agentlearning.service.TurnTransactionService;
+import com.ai.agentlearning.entity.Turn;
+import com.ai.agentlearning.entity.TurnExecution;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
 import jakarta.annotation.PostConstruct;
@@ -51,6 +54,8 @@ public class TurnSweeperImpl implements TurnSweeper {
     /** turn 表数据访问层。 */
     @Resource
     private TurnRepository turnRepository;
+    @Resource
+    private TurnTransactionService transactions;
     /** 分布式锁服务，用于保证多 Pod 下只有一个实例执行扫描。 */
     @Resource
     private RedisLockService lockService;
@@ -92,11 +97,16 @@ public class TurnSweeperImpl implements TurnSweeper {
                 skippedCounter.increment();
                 return;
             }
-            LocalDateTime createdBefore = LocalDateTime.now().minus(properties.orphanTurnTimeout());
-            int expired = turnRepository.expireOrphans(createdBefore, ORPHAN_REASON);
+            LocalDateTime startedBefore = LocalDateTime.now().minus(properties.orphanTurnTimeout());
+            int expired = 0;
+            for (Turn row : turnRepository.expiredAttempts(startedBefore)) {
+                if (transactions.abort(row.getUserId(), TurnExecution.of(row), true, ORPHAN_REASON)) {
+                    expired++;
+                }
+            }
             if (expired > 0) {
                 expiredCounter.increment(expired);
-                LOGGER.info("回收孤儿轮次 {} 条，判定阈值 createdAt < {}", expired, createdBefore);
+                LOGGER.info("回收孤儿轮次 {} 条，判定阈值 attemptStartedAt < {}", expired, startedBefore);
             }
         } catch (RuntimeException exception) {
             // 扫描失败不影响业务链路：孤儿只是历史展示问题，不是数据损坏。

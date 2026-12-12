@@ -9,7 +9,7 @@ import jakarta.validation.constraints.Size;
  *
  * @param sessionId 会话标识；首次提问不传，由服务端创建
  * @param question  用户本轮提问
- * @param requestId 客户端幂等键；同一 session 内重复提交相同取值时服务端只执行一次
+ * @param requestId 客户端幂等键；按用户去重，原请求重试复用原业务轮次
  */
 public record QuestionRequest(
         @Size(max = 36, message = "sessionId 长度无效") String sessionId,
