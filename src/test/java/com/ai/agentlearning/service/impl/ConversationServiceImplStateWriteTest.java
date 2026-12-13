@@ -133,10 +133,10 @@ class ConversationServiceImplStateWriteTest {
     @Test
     @DisplayName("token 准入拒绝时保留待提交标记")
     void keepsDirtyMarkWhenTokenRejected() {
-        when(runtime.streamEvents(anyString(), anyString(), anyString(), any()))
+        when(runtime.streamEvents(anyString(), anyString(), anyString(), any(), any()))
                 .thenReturn(Flux.error(new TokenBudgetExceededException(68, 40)));
 
-        service.askStream(request()).blockLast();
+        service.askStream("agent-learning-user", request()).blockLast();
 
         // 先等终止信号处理完（以释放锁为标志），再断言「从未清过标记」。
         verify(lock, timeout(2000)).release();
@@ -152,10 +152,10 @@ class ConversationServiceImplStateWriteTest {
     @DisplayName("已产生事件后出错时保留待提交标记")
     void keepsDirtyMarkWhenEventsObservedThenError() {
         AgentEvent event = mock(AgentEvent.class);
-        when(runtime.streamEvents(anyString(), anyString(), anyString(), any()))
+        when(runtime.streamEvents(anyString(), anyString(), anyString(), any(), any()))
                 .thenReturn(Flux.concat(Flux.just(event), Flux.error(new IllegalStateException("模型中断"))));
 
-        service.askStream(request()).blockLast();
+        service.askStream("agent-learning-user", request()).blockLast();
 
         verify(lock, timeout(2000)).release();
         verify(lock, after(300).never()).finishStateWrite(anyString());
@@ -172,9 +172,9 @@ class ConversationServiceImplStateWriteTest {
     @Test
     @DisplayName("客户端断开时保留待提交标记")
     void keepsDirtyMarkOnCancel() {
-        when(runtime.streamEvents(anyString(), anyString(), anyString(), any())).thenReturn(Flux.never());
+        when(runtime.streamEvents(anyString(), anyString(), anyString(), any(), any())).thenReturn(Flux.never());
 
-        StepVerifier.create(service.askStream(request()))
+        StepVerifier.create(service.askStream("agent-learning-user", request()))
                 .expectNextMatches(chunk -> "start".equals(chunk.event()))
                 .thenAwait(Duration.ofMillis(200))
                 .thenCancel()
@@ -194,10 +194,10 @@ class ConversationServiceImplStateWriteTest {
     @Test
     @DisplayName("失败路径仍释放会话锁")
     void releasesLockOnFailure() {
-        when(runtime.streamEvents(anyString(), anyString(), anyString(), any()))
+        when(runtime.streamEvents(anyString(), anyString(), anyString(), any(), any()))
                 .thenReturn(Flux.error(new IllegalStateException("模型不可用")));
 
-        service.askStream(request()).blockLast();
+        service.askStream("agent-learning-user", request()).blockLast();
 
         verify(lock, timeout(2000)).release();
     }

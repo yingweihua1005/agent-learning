@@ -1,5 +1,6 @@
 package com.ai.agentlearning.service.impl;
 
+import com.ai.agentlearning.memory.MemoryRun;
 import com.ai.agentlearning.agent.AgentContextMessage;
 import com.ai.agentlearning.agent.AgentRuntime;
 import com.ai.agentlearning.agent.ConversationSummary;
@@ -98,8 +99,6 @@ public class ConversationServiceImpl implements ConversationService {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(ConversationServiceImpl.class);
 
-    /** 暂时固定的单用户标识；接入鉴权后应替换为可信的登录用户 ID。 */
-    private static final String FIXED_USER_ID = "agent-learning-user";
     /** 单页会话列表最大条数。 */
     private static final int MAX_SESSION_PAGE_SIZE = 100;
     /** 单页问答轮次最大条数。 */
@@ -144,10 +143,10 @@ public class ConversationServiceImpl implements ConversationService {
      * <p>成功重放直接使用数据库答案。首次提问的候选会话只在轮次事务内创建。
      */
     @Override
-    public Flux<StreamChunk> askStream(QuestionRequest input) {
+    public Flux<StreamChunk> askStream(String userId, QuestionRequest input) {
         QuestionRequest request = new QuestionRequest(normalizeSessionId(input.sessionId()),
                 input.question(), input.requestId());
-        Turn existing = turnTransactionService.lookup(FIXED_USER_ID, request);
+        Turn existing = turnTransactionService.lookup(userId, request);
         if (existing != null && "SUCCEEDED".equals(existing.getStatus())) {
             return replay(existing);
         }
@@ -163,7 +162,7 @@ public class ConversationServiceImpl implements ConversationService {
         }
         TurnExecution execution;
         try {
-            var admission = turnTransactionService.begin(FIXED_USER_ID, sessionId, create, request, lock);
+            var admission = turnTransactionService.begin(userId, sessionId, create, request, lock);
             if (admission.answer() != null) {
                 lock.release();
                 return Flux.just(startChunk(sessionId), doneChunk(sessionId, admission.answer()));
@@ -176,7 +175,7 @@ public class ConversationServiceImpl implements ConversationService {
             if (detail == null || !detail.contains("uk_turn_user_request")) {
                 throw conflict;
             }
-            Turn winner = turnTransactionService.lookup(FIXED_USER_ID, request);
+            Turn winner = turnTransactionService.lookup(userId, request);
             if (winner != null && "SUCCEEDED".equals(winner.getStatus())) {
                 return replay(winner);
             }
@@ -187,11 +186,11 @@ public class ConversationServiceImpl implements ConversationService {
         }
         try {
             boolean rebuild = lock.beginStateWrite(dirtyKey(sessionId), dirtyTtl());
-            ConversationSummary summary = sessionRepository.loadSummary(FIXED_USER_ID, sessionId);
-            restoreRecentState(sessionId, rebuild, summary, lock);
-            return buildChunks(execution, request.question(), summary, lock);
+            ConversationSummary summary = sessionRepository.loadSummary(userId, sessionId);
+            restoreRecentState(userId, sessionId, rebuild, summary, lock);
+            return buildChunks(userId, execution, request.question(), summary, lock);
         } catch (RuntimeException error) {
-            abort(execution, false, "会话准备失败");
+            abort(userId, execution, false, "会话准备失败");
             lock.release();
             throw error;
         }
@@ -223,9 +222,10 @@ public class ConversationServiceImpl implements ConversationService {
      * @param lock      本轮持有的会话锁
      * @return 前端可直接消费的事件流
      */
-    private Flux<StreamChunk> buildChunks(TurnExecution execution, String question,
+    private Flux<StreamChunk> buildChunks(String userId, TurnExecution execution, String question,
             ConversationSummary previousSummary, SessionLock lock) {
         String sessionId = execution.sessionId();
+        MemoryRun run = new MemoryRun(userId, question, execution.turnId(), execution.attemptNo());
         AtomicBoolean committed = new AtomicBoolean();
         Mono<Void> deadline = Mono.delay(concurrencyProperties.generationTimeout())
                 .then(Mono.error(new TimeoutException("模型生成超时")));
@@ -233,24 +233,24 @@ public class ConversationServiceImpl implements ConversationService {
                 .then(Mono.error(new SessionBusyException("本轮已失去会话锁，请重试")));
 
         Flux<StreamChunk> answer = Mono.defer(() ->
-                        rollingSummary.refresh(FIXED_USER_ID, execution, previousSummary, lock))
+                        rollingSummary.refresh(userId, execution, previousSummary, lock))
                 .publishOn(Schedulers.boundedElastic())
                 .flatMapMany(summary -> {
                     if (!lock.isOwner()) {
                         return Flux.error(new SessionBusyException("本轮已失去会话锁，请重试"));
                     }
                     if (summary.throughTurnId() != previousSummary.throughTurnId()) {
-                        restoreRecentState(sessionId, true, summary, lock);
+                        restoreRecentState(userId, sessionId, true, summary, lock);
                     }
-                    return agentRuntime.streamEvents(FIXED_USER_ID, sessionId, question, summary.text());
+                    return agentRuntime.streamEvents(userId, sessionId, question, summary.text(), run);
                 })
                 .takeUntilOther(Mono.firstWithSignal(deadline, leaseLost))
                 // 收尾要做 JDBC 与 Redis，必须离开事件线程；预取 1 个避免背压堆积。
                 .publishOn(Schedulers.boundedElastic(), 1)
-                .<StreamChunk>handle((event, sink) -> translate(event, sink, execution, lock, committed))
+                .<StreamChunk>handle((event, sink) -> translate(run, event, sink, execution, lock, committed))
                 .concatWith(Mono.defer(() -> committed.get() ? Mono.empty()
                         : Mono.error(new IllegalStateException("模型事件流结束但没有最终结果"))))
-                .onErrorResume(exception -> Flux.just(failureChunk(execution, exception)));
+                .onErrorResume(exception -> Flux.just(failureChunk(userId, execution, exception)));
 
         return Flux.concat(Flux.just(startChunk(sessionId)), withHeartbeat(answer))
                 .doOnCancel(() -> {
@@ -258,7 +258,7 @@ public class ConversationServiceImpl implements ConversationService {
                     // 所以这里只把数据库轮次从 RUNNING 收口为 INTERRUPTED，保留 Redis 上下文。
                     // 断开时本轮没有完成，不做压缩：压缩只对已完成的轮次有意义。
                     LOGGER.info("客户端断开流式连接，sessionId={}, turnId={}", sessionId, execution.turnId());
-                    abort(execution, true, "客户端断开");
+                    abort(userId, execution, true, "客户端断开");
                 })
                 // 锁必须在最外层释放：doFinally 覆盖完成、错误、取消三种终止信号。
                 // 这里【不】清除待提交标记：AgentScope 的 saveStateAfterCallFailure 在调用失败时
@@ -301,7 +301,7 @@ public class ConversationServiceImpl implements ConversationService {
      * @param lock      本轮持有的会话锁
      * @param committed 是否已提交最终回答
      */
-    private void translate(AgentEvent event, SynchronousSink<StreamChunk> sink,
+    private void translate(MemoryRun run, AgentEvent event, SynchronousSink<StreamChunk> sink,
             TurnExecution execution, SessionLock lock, AtomicBoolean committed) {
         if (event instanceof TextBlockDeltaEvent delta) {
             // 分片可能为 null（模型返回空块），统一成空串，避免前端做 null 判断。
@@ -311,7 +311,7 @@ public class ConversationServiceImpl implements ConversationService {
         }
         if (event instanceof AgentResultEvent result) {
             // 走到这里说明 AgentScope 已经完成 saveStateToSession，Redis 里是最新上下文。
-            String answer = commitAnswer(execution, result, lock);
+            String answer = commitAnswer(run, execution, result, lock);
             committed.set(true);
             sink.next(doneChunk(execution.sessionId(), answer));
             sink.complete();
@@ -330,7 +330,7 @@ public class ConversationServiceImpl implements ConversationService {
      * @param lock      本轮持有的会话锁
      * @return 本轮完整回答
      */
-    private String commitAnswer(TurnExecution execution, AgentResultEvent event, SessionLock lock) {
+    private String commitAnswer(MemoryRun run, TurnExecution execution, AgentResultEvent event, SessionLock lock) {
         String sessionId = execution.sessionId();
         Msg result = event.getResult();
         String answer = result == null ? null : result.getTextContent();
@@ -344,10 +344,11 @@ public class ConversationServiceImpl implements ConversationService {
             throw new SessionBusyException("本轮已失去会话锁，请重试");
         }
         // 提交失败必须上抛：此时轮次状态不确定，不能对客户端宣称成功。
-        turnTransactionService.completeTurn(FIXED_USER_ID, execution, answer, lock);
+        String userId = run.user;
+        turnTransactionService.completeTurn(userId, execution, answer, lock, run);
         try {
             if (lock.isOwner()) {
-                agentRuntime.compactHistory(FIXED_USER_ID, sessionId, lock);
+                agentRuntime.compactHistory(userId, sessionId, lock);
                 // 只有数据库提交和裁剪都成功，才把短期记忆标记为可复用。
                 lock.finishStateWrite(dirtyKey(sessionId));
             }
@@ -368,7 +369,7 @@ public class ConversationServiceImpl implements ConversationService {
      * @param error     流内错误
      * @return {@code error} 事件
      */
-    private StreamChunk failureChunk(TurnExecution execution, Throwable error) {
+    private StreamChunk failureChunk(String userId, TurnExecution execution, Throwable error) {
         boolean conflict = error instanceof ConcurrentSessionModificationException
                 || error instanceof SessionBusyException;
         boolean timedOut = error instanceof TimeoutException;
@@ -381,7 +382,7 @@ public class ConversationServiceImpl implements ConversationService {
                 : "生成失败，请稍后重试";
         LOGGER.warn("流式轮次失败，sessionId={}, turnId={}, type={}",
                 execution.sessionId(), execution.turnId(), error.getClass().getSimpleName());
-        abort(execution, false, reason);
+        abort(userId, execution, false, reason);
         // 只回脱敏文案：原始异常可能含模型服务地址或密钥片段。
         // token 超限是确定性的——同一输入重试必然再次超限，因此 retryable=false，
         // 引导用户精简输入或开新会话，而不是盲目重试。
@@ -427,10 +428,10 @@ public class ConversationServiceImpl implements ConversationService {
 
     /** 查询当前用户最近会话，并限制调用方传入的页大小。 */
     @Override
-    public ConversationSessionsResponse listSessions(int requestedLimit) {
+    public ConversationSessionsResponse listSessions(String userId, int requestedLimit) {
         int limit = Math.max(1, Math.min(requestedLimit, MAX_SESSION_PAGE_SIZE));
         List<ConversationSessionSummary> sessions = sessionRepository
-                .findRecentByUser(FIXED_USER_ID, limit)
+                .findRecentByUser(userId, limit)
                 .stream()
                 .map(session -> new ConversationSessionSummary(
                         session.getSessionId(),
@@ -443,8 +444,8 @@ public class ConversationServiceImpl implements ConversationService {
 
     /** 按问答轮次读取历史，并将每行展开为前端兼容的用户和助手消息。 */
     @Override
-    public SessionHistoryResponse getHistory(String sessionId, Long beforeTurnId, int requestedLimit) {
-        if (!sessionRepository.existsByUser(FIXED_USER_ID, sessionId)) {
+    public SessionHistoryResponse getHistory(String userId, String sessionId, Long beforeTurnId, int requestedLimit) {
+        if (!sessionRepository.existsByUser(userId, sessionId)) {
             throw new ConversationNotFoundException("会话不存在");
         }
         int limit = Math.max(1, Math.min(requestedLimit, MAX_TURN_PAGE_SIZE));
@@ -475,8 +476,8 @@ public class ConversationServiceImpl implements ConversationService {
      * 但 Redis 里的 AgentState 还在」的组合，下一轮会用一份已失效的上下文回答。
      */
     @Override
-    public void deleteSession(String sessionId) {
-        if (!sessionRepository.existsByUser(FIXED_USER_ID, sessionId)) {
+    public void deleteSession(String userId, String sessionId) {
+        if (!sessionRepository.existsByUser(userId, sessionId)) {
             throw new ConversationNotFoundException("会话不存在");
         }
         SessionLock lock = lockService.tryAcquire(SESSION_LOCK_PREFIX + sessionId, sessionId);
@@ -484,18 +485,18 @@ public class ConversationServiceImpl implements ConversationService {
             throw new SessionBusyException("会话正在回答中，请稍后再删除");
         }
         try {
-            turnTransactionService.delete(FIXED_USER_ID, sessionId, lock);
-            clearAgentState(sessionId);
+            turnTransactionService.delete(userId, sessionId, lock);
+            clearAgentState(userId, sessionId);
         } finally {
             lock.release();
         }
     }
 
     /** 把原文快照限制在摘要覆盖游标之后。摘要正文由推理中间件单独注入。 */
-    private void restoreRecentState(String sessionId, boolean rebuild, ConversationSummary summary, SessionLock lock) {
-        agentRuntime.restoreState(FIXED_USER_ID, sessionId, rebuild,
+    private void restoreRecentState(String userId, String sessionId, boolean rebuild, ConversationSummary summary, SessionLock lock) {
+        agentRuntime.restoreState(userId, sessionId, rebuild,
                 () -> loadRecentAgentContext(sessionId, summary.throughTurnId()), lock);
-        agentRuntime.compactHistory(FIXED_USER_ID, sessionId, lock);
+        agentRuntime.compactHistory(userId, sessionId, lock);
     }
 
     /** 读取最近已完成轮次并转换为 AgentScope 所需的用户、助手上下文消息。 */
@@ -512,18 +513,18 @@ public class ConversationServiceImpl implements ConversationService {
     }
 
     /** 异常收尾不能覆盖原始错误，数据库暂不可用时由孤儿扫描兜底。 */
-    private void abort(TurnExecution execution, boolean interrupted, String reason) {
+    private void abort(String userId, TurnExecution execution, boolean interrupted, String reason) {
         try {
-            turnTransactionService.abort(FIXED_USER_ID, execution, interrupted, reason);
+            turnTransactionService.abort(userId, execution, interrupted, reason);
         } catch (RuntimeException error) {
             LOGGER.warn("结束执行失败，execution={}", execution, error);
         }
     }
 
     /** 清除 AgentState；Redis 暂时不可用时保留原业务异常。 */
-    private void clearAgentState(String sessionId) {
+    private void clearAgentState(String userId, String sessionId) {
         try {
-            agentRuntime.clearState(FIXED_USER_ID, sessionId);
+            agentRuntime.clearState(userId, sessionId);
         } catch (RuntimeException exception) {
             LOGGER.warn("清除 Redis 短期状态失败，sessionId={}", sessionId, exception);
         }

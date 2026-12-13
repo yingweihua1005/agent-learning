@@ -1,5 +1,7 @@
 package com.ai.agentlearning.agent;
 
+import com.ai.agentlearning.memory.MemoryRecall;
+import com.ai.agentlearning.memory.MemoryRun;
 import com.ai.agentlearning.concurrency.SessionLock;
 import com.ai.agentlearning.config.MemoryProperties;
 import com.ai.agentlearning.config.TokenBudgetProperties;
@@ -34,6 +36,8 @@ public class AgentRuntime {
     /** AgentScope ReActAgent 单例；会话状态由 RuntimeContext 中的用户和会话标识隔离。 */
     @Resource
     private ReActAgent agent;
+
+    @Resource private MemoryRecall memoryRecall;
 
     /** 持久化 AgentState 的 Redis 存储。 */
     @Resource
@@ -103,7 +107,7 @@ public class AgentRuntime {
      * @param summary   已持久化的较早对话摘要，仅注入本次推理输入
      * @return AgentScope 事件流；订阅后才会执行，终止时状态已由框架写回 stateStore
      */
-    public Flux<AgentEvent> streamEvents(String userId, String sessionId, String question, String summary) {
+    public Flux<AgentEvent> streamEvents(String userId, String sessionId, String question, String summary, MemoryRun run) {
         RuntimeContext context = RuntimeContext.builder()
                 .userId(userId)
                 .sessionId(sessionId)
@@ -111,6 +115,8 @@ public class AgentRuntime {
         if (summary != null) {
             context.put(TokenBudgetMiddleware.CONVERSATION_SUMMARY, summary);
         }
+        memoryRecall.prepare(run);
+        context.put(MemoryRun.KEY,run);
         return agent.streamEvents(question, context);
     }
 

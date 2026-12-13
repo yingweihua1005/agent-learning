@@ -24,7 +24,7 @@ class TurnLifecycleTest {
     void staleAttemptCannotCommitEvenWithLocalLease() {
         var old = new TurnExecution("s","t",1);
         when(sessions.finishTurn("u",old,true)).thenReturn(false);
-        assertThrows(SessionBusyException.class, () -> service.completeTurn("u",old,"old",lock));
+        assertThrows(SessionBusyException.class, () -> service.completeTurn("u",old,"old",lock,null));
         verifyNoInteractions(turns);
     }
 }

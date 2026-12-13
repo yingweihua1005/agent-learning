@@ -1,5 +1,6 @@
 package com.ai.agentlearning.config;
 
+import com.ai.agentlearning.memory.MemoryTools;
 import io.agentscope.core.ReActAgent;
 import io.agentscope.core.model.GenerateOptions;
 import io.agentscope.core.state.AgentStateStore;
@@ -9,7 +10,7 @@ import com.ai.agentlearning.token.TokenBudgetMiddleware;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
-/** Agent 装配配置：创建模型客户端和不带工具的 ReActAgent。 */
+/** Agent 装配配置：创建模型客户端和带候选记忆工具的 ReActAgent。 */
 @Configuration
 public class AgentConfiguration {
 
@@ -46,7 +47,9 @@ public class AgentConfiguration {
     @Bean
     ReActAgent agent(OpenAIChatModel chatModel, AgentStateStore agentStateStore,
             TokenBudgetMiddleware tokenBudgetMiddleware) {
-        return ReActAgent.builder()
+        var toolkit = new io.agentscope.core.tool.Toolkit();
+        toolkit.registerTool(new MemoryTools());
+        return ReActAgent.builder().toolkit(toolkit).maxIters(5)
                 .name("learning-agent")
                 .sysPrompt("你是一个简洁、准确的问答助手。")
                 .model(chatModel)

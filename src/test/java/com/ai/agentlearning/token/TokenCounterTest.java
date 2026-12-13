@@ -78,10 +78,11 @@ class TokenCounterTest {
         assertEquals(0, counter.countMessages(null));
     }
 
-    /** 当前工程无工具定义，countTools 恒为 0。 */
     @Test
-    @DisplayName("工具定义当前计 0")
-    void countsToolsAsZero() {
+    @DisplayName("非空工具定义计入输入预算")
+    void countsToolSchemas() {
+        var tool = io.agentscope.core.model.ToolSchema.builder().name("memory_save").description("保存偏好").build();
+        assertTrue(counter.countTools(List.of(tool)) > 0);
         assertEquals(0, counter.countTools(List.of()));
         assertEquals(0, counter.countTools(null));
     }

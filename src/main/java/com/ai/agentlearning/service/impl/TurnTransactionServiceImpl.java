@@ -1,5 +1,7 @@
 package com.ai.agentlearning.service.impl;
 
+import com.ai.agentlearning.memory.MemoryRun;
+import com.ai.agentlearning.memory.MemoryStore;
 import com.ai.agentlearning.concurrency.SessionLock;
 import com.ai.agentlearning.dto.QuestionRequest;
 import com.ai.agentlearning.entity.ConversationSession;
@@ -22,6 +24,7 @@ import org.springframework.transaction.annotation.Transactional;
 /** 会话和业务轮次必须一起提交；所有写入统一按会话、轮次的顺序加锁。 */
 @Service
 public class TurnTransactionServiceImpl implements TurnTransactionService {
+    @jakarta.annotation.Resource private MemoryStore memoryStore;
     @Resource
     private ConversationSessionRepository sessions;
     @Resource
@@ -122,6 +125,7 @@ public class TurnTransactionServiceImpl implements TurnTransactionService {
         if (!turns.save(row)) {
             throw new IllegalStateException("无法创建轮次");
         }
+        memoryStore.accepted(userId,row.getTurnId());
         return TurnExecution.of(row);
     }
 
@@ -140,11 +144,12 @@ public class TurnTransactionServiceImpl implements TurnTransactionService {
 
     @Override
     @Transactional(rollbackFor = Exception.class)
-    public void completeTurn(String userId, TurnExecution execution, String answer, SessionLock lock) {
+    public void completeTurn(String userId, TurnExecution execution, String answer, SessionLock lock, MemoryRun run) {
         if (!sessions.finishTurn(userId, execution, true) || !lock.isOwner()
                 || !turns.finish(execution, "SUCCEEDED", answer, "")) {
             throw new SessionBusyException("本次执行已失去提交资格");
         }
+        memoryStore.committed(run);
     }
 
     @Override
@@ -161,6 +166,7 @@ public class TurnTransactionServiceImpl implements TurnTransactionService {
         if (!sessions.lockOwned(userId, sessionId)) {
             throw new ConversationNotFoundException("会话不存在");
         }
+        memoryStore.deleteSession(userId,sessionId);
         turns.retireKeys(userId, sessionId);
         if (!sessions.deleteByUser(userId, sessionId) || !lock.isOwner()) {
             throw new SessionBusyException("会话状态已变化，请重试");

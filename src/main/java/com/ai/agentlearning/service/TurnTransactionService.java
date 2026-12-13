@@ -1,5 +1,6 @@
 package com.ai.agentlearning.service;
 
+import com.ai.agentlearning.memory.MemoryRun;
 import com.ai.agentlearning.concurrency.SessionLock;
 import com.ai.agentlearning.dto.QuestionRequest;
 import com.ai.agentlearning.entity.Turn;
@@ -18,7 +19,7 @@ public interface TurnTransactionService {
     }
 
     Admission begin(String userId, String sessionId, boolean createSession, QuestionRequest request, SessionLock lock);
-    void completeTurn(String userId, TurnExecution execution, String answer, SessionLock lock);
+    void completeTurn(String userId, TurnExecution execution, String answer, SessionLock lock, MemoryRun run);
     boolean abort(String userId, TurnExecution execution, boolean interrupted, String reason);
     void delete(String userId, String sessionId, SessionLock lock);
 }

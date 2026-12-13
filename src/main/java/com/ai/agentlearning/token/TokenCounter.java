@@ -20,13 +20,12 @@ import org.springframework.stereotype.Component;
  * 因此这里用 jtokkit 在调用前对文本计数。它是纯函数式的本地计算：不访问网络、不读写状态，
  * 因此多实例部署下每个 Pod 用同一份 encoding 得到一致结果，无需共享存储。
  *
- * <p><b>计数口径</b>：只有纯文本消息参与计数，工具定义（{@code ToolSchema}）当前工程不使用
- * （Agent 不带工具），但保留入口以便将来接入；每条消息的固定开销（角色标记、消息分隔）
- * 用一个保守常数计入，避免低估导致准入漏放。这个口径是"估算中的精确"——文本部分逐 token
- * 精确，结构开销用上界近似，整体偏保守（宁可少放，不可超限）。
+ * <p>文本按模型编码计量，工具定义和非文本块按 JSON 估算。
  */
 @Component
 public class TokenCounter {
+
+    private static final com.fasterxml.jackson.databind.ObjectMapper JSON = new com.fasterxml.jackson.databind.ObjectMapper();
 
     /** 每条消息的结构开销（role 字段、消息边界等序列化 token），取保守上界。 */
     private static final int PER_MESSAGE_OVERHEAD = 8;
@@ -67,9 +66,6 @@ public class TokenCounter {
     /**
      * 统计一组消息作为模型输入占用的 token 数（含每条消息的结构开销）。
      *
-     * <p>只取 {@code getTextContent()}：当前工程消息体是纯文本，没有多模态内容块。
-     * 角色（USER/ASSISTANT）本身也占 token，用固定开销计入而不是忽略。
-     *
      * @param messages 消息列表；null 按空列表处理
      * @return 整组消息的 token 数上界估计
      */
@@ -80,19 +76,22 @@ public class TokenCounter {
         int total = 0;
         for (Msg message : messages) {
             total += PER_MESSAGE_OVERHEAD + count(message.getTextContent());
+            for (var block : message.getContent()) {
+                if (!(block instanceof io.agentscope.core.message.TextBlock)) total += jsonTokens(block);
+            }
         }
         return total;
     }
 
-    /**
-     * 统计工具定义占用的 token 数。当前工程不使用工具，恒为 0；
-     * 保留方法是为了让准入计算口径完整——将来接入工具时只需在此实现序列化计数，
-     * 调用方（准入中间件）无需改动。
-     *
-     * @param tools 工具定义列表；当前恒为空
-     * @return 工具定义的 token 数，当前实现恒为 0
-     */
     public int countTools(List<ToolSchema> tools) {
-        return 0;
+        return tools == null || tools.isEmpty() ? 0 : jsonTokens(tools) + 12 * tools.size();
+    }
+
+    private int jsonTokens(Object value) {
+        try {
+            return count(JSON.writeValueAsString(value));
+        } catch (com.fasterxml.jackson.core.JsonProcessingException ex) {
+            throw new IllegalArgumentException("工具内容无法计量",ex);
+        }
     }
 }

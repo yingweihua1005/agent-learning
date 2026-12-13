@@ -15,6 +15,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestAttribute;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
@@ -43,7 +44,8 @@ public class QuestionController {
      * @return SSE 事件流
      */
     @PostMapping(value = "/ask", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
-    public Flux<ServerSentEvent<Map<String, Object>>> ask(@Valid @RequestBody QuestionRequest request) {
+    public Flux<ServerSentEvent<Map<String, Object>>> ask(@RequestAttribute("subject") String userId,
+            @Valid @RequestBody QuestionRequest request) {
         // 事件序列（含 start 帧）全部由业务层产出，HTTP 层只做协议包装：
         // 事件名与载荷都来自业务层，这里不做任何业务判断。
         /**
@@ -59,7 +61,7 @@ public class QuestionController {
          */
         // 唯一例外是 heartbeat：它是业务层的内部标记，不能作为业务事件下发，
         // 这里改写成 SSE 协议注释帧（以冒号开头），前端 EventSource 会自动忽略。
-        return conversationService.askStream(request)
+        return conversationService.askStream(userId, request)
                 .map(chunk -> "heartbeat".equals(chunk.event())
                         ? ServerSentEvent.<Map<String, Object>>builder().comment("keep-alive").build()
                         : ServerSentEvent.<Map<String, Object>>builder()
@@ -70,23 +72,25 @@ public class QuestionController {
 
     /** 返回当前用户最近的会话摘要。 */
     @GetMapping("/sessions")
-    public ConversationSessionsResponse sessions(@RequestParam(defaultValue = "50") int limit) {
-        return conversationService.listSessions(limit);
+    public ConversationSessionsResponse sessions(@RequestAttribute("subject") String userId,
+            @RequestParam(defaultValue = "50") int limit) {
+        return conversationService.listSessions(userId, limit);
     }
 
     /** 按问答轮次分页读取会话历史。 */
     @GetMapping("/sessions/{sessionId}")
-    public SessionHistoryResponse history(
+    public SessionHistoryResponse history(@RequestAttribute("subject") String userId,
             @PathVariable String sessionId,
             @RequestParam(required = false) Long beforeTurnId,
             @RequestParam(defaultValue = "50") int limit) {
-        return conversationService.getHistory(requireUuid(sessionId), beforeTurnId, limit);
+        return conversationService.getHistory(userId, requireUuid(sessionId), beforeTurnId, limit);
     }
 
     /** 删除指定会话及其短期 AgentState。 */
     @DeleteMapping("/sessions/{sessionId}")
-    public void deleteSession(@PathVariable String sessionId) {
-        conversationService.deleteSession(requireUuid(sessionId));
+    public void deleteSession(@RequestAttribute("subject") String userId,
+            @PathVariable String sessionId) {
+        conversationService.deleteSession(userId, requireUuid(sessionId));
     }
 
     /** 校验会话标识格式，并转换为标准 UUID 字符串。 */

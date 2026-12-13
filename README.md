@@ -1,4 +1,4 @@
-# AgentScope Java 2 · 多轮对话与短期记忆
+# AgentScope Java 2 · 多轮对话与长短期记忆
 
 MySQL 的 `turn` 表按轮保存问答，Redis 缓存近期原文。较早的成功轮次在滑出原文窗口时会进入滚动摘要，摘要和覆盖游标保存在 MySQL 会话表。Redis 过期或上轮未确认时，服务端从摘要游标之后恢复近期原文，再把摘要和本轮问题一起交给模型。
 
@@ -14,7 +14,9 @@ MySQL 的 `turn` 表按轮保存问答，Redis 缓存近期原文。较早的成
 
 Java 包名为 `com.ai.agentlearning`。工程按 `controller`、`service`/`service.impl`、`repository`、`mapper`、`entity`、`dto` 分层；AgentScope 运行封装放在 `agent`，Spring 和 MyBatis-Plus 装配放在 `config`。
 
-本阶段仍然使用固定的单用户 ID，只适合单用户环境；对多用户开放前，应接入鉴权，并从可信的认证上下文获取 `userId`。本阶段不包含工具调用和跨会话长期记忆。
+## 长期记忆
+
+[配置、数据流、删除语义与验收说明](docs/long-term-memory.md)。默认兼容原单用户问答，未配置独立账户时禁用长期记忆。配置账户后使用 HTTP Basic 登录，页面左侧可打开「管理长期记忆」。仅在可信内网或 HTTPS 终止代理后部署。
 
 ## MySQL 初始化
 
@@ -31,7 +33,7 @@ GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, INDEX, REFERENCES, DROP, CR
 
 ### 轮次升级与发布
 
-空库启动时 Flyway 自动初始化到 V8。已有 V5 数据库需要先离线迁移，应用启动不会直接删除旧请求表。V1 至 V4 的实例请先使用旧版应用升级至 V5。请让迁移账号持有上面的建表、临时表、索引及删表权限，运行账号仅授予所需读写权限。
+空库启动时 Flyway 自动初始化到 V9。已有 V8 启动时自动增加长期记忆表和轮次授权快照，历史问答不补录。已有 V5 数据库需要先离线迁移，应用启动不会直接删除旧请求表。V1 至 V4 的实例请先使用旧版应用升级至 V5。请让迁移账号持有上面的建表、临时表、索引及删表权限，运行账号仅授予所需读写权限。
 
 1. 停止写入，排空运行中的提问，停止全部旧实例和定时任务。备份整个库并验证恢复，记录会话数、历史轮次数、绑定数和摘要游标。评估 MySQL DDL 锁表时间和回填容量。
 2. 在项目根目录使用 JDK 21 执行下列命令。先通过部署环境设置 AGENT_DB_URL（完整 JDBC URL）、AGENT_DB_USERNAME、AGENT_DB_PASSWORD。工具只接受明确的目标版本。先在恢复库演练。

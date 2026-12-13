@@ -18,14 +18,14 @@ public interface ConversationService {
      * @param request 提问请求；首次提问可不传 sessionId
      * @return 本轮事件流；首元素是带 sessionId 的 {@code start} 事件，订阅后才会发起模型调用
      */
-    Flux<StreamChunk> askStream(QuestionRequest request);
+    Flux<StreamChunk> askStream(String userId, QuestionRequest request);
 
     /** 查询用户最近的会话列表。 */
-    ConversationSessionsResponse listSessions(int limit);
+    ConversationSessionsResponse listSessions(String userId, int limit);
 
     /** 按轮次游标分页读取指定会话的历史消息。 */
-    SessionHistoryResponse getHistory(String sessionId, Long beforeTurnId, int limit);
+    SessionHistoryResponse getHistory(String userId, String sessionId, Long beforeTurnId, int limit);
 
     /** 删除指定会话及其关联数据。 */
-    void deleteSession(String sessionId);
+    void deleteSession(String userId, String sessionId);
 }

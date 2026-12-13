@@ -74,3 +74,16 @@ management:
   endpoint:
     health:
       show-details: never
+
+ltm:
+  # 无认证配置时仅保留原单用户问答，不允许读写长期记忆。
+  accounts: ${AGENT_MEMORY_ACCOUNTS:}
+  idle-seconds: ${MEMORY_IDLE_SECONDS:600}
+  poll-ms: ${MEMORY_POLL_MS:5000}
+  es-url: ${MEMORY_ES_URL:}
+  es-key: ${MEMORY_ES_API_KEY:}
+  embedding-url: ${MEMORY_EMBEDDING_URL:}
+  embedding-key: ${MEMORY_EMBEDDING_KEY:}
+  embedding-model: ${MEMORY_EMBEDDING_MODEL:}
+  min-similarity: ${MEMORY_MIN_SIMILARITY:0.72}
+spring.task.scheduling.pool.size: 3
