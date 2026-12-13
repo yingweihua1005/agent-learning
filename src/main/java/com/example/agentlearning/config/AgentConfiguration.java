@@ -1,47 +1,63 @@
 package com.example.agentlearning.config;
 
+import com.example.agentlearning.memory.ContextRecoveryMiddleware;
+import com.example.agentlearning.memory.GuardedCompactionMiddleware;
+import com.example.agentlearning.memory.InputTokenBudgetMiddleware;
 import io.agentscope.core.ReActAgent;
 import io.agentscope.core.model.GenerateOptions;
+import io.agentscope.core.state.AgentStateStore;
 import io.agentscope.extensions.model.openai.OpenAIChatModel;
+import io.agentscope.extensions.redis.state.RedisAgentStateStore;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
-/** Stage 0 的 Agent 装配：一个模型 + 一个不带工具的 ReActAgent。 */
+/**
+ * Agent 装配：一个模型 + 一个挂了短期记忆中间件链的 ReActAgent。
+ *
+ * <p>中间件按 SDK 语义执行（order 越大越先执行）：
+ * 冷启动恢复(5) → 收益守卫压缩(4) → 输入 token 准入(0)。
+ * 会话状态由 {@link RedisAgentStateStore} 持久化——摘要消息与最近几轮原文同处一个 Redis key。
+ */
 @Configuration
 public class AgentConfiguration {
 
+    /**
+     * 模型 Bean：兼容 OpenAI 协议的聊天模型，流式输出供 SSE 接口使用。
+     */
     @Bean
     OpenAIChatModel chatModel(AgentProperties properties) {
         return OpenAIChatModel.builder()
-                // 调用模型服务所需的 API 密钥；从配置绑定读取，避免把密钥写进代码。
                 .apiKey(properties.apiKey())
-                // 模型服务的 API 根地址；可以是 OpenAI，也可以是兼容 OpenAI 协议的服务商地址。
                 .baseUrl(properties.baseUrl())
-                // 服务商识别的模型 ID；决定本次请求具体使用哪个模型。
                 .modelName(properties.model())
-                // 关闭流式输出：模型生成完整回答后才返回一个结果。
-                // 因此当前 HTTP 接口会等模型生成结束，再一次性把回答返回给前端；
-                // 若设为 true，模型会分片返回，还需要把 Controller 改造成 SSE 等流式接口。
-                .stream(true)//false为非流式
-                // GenerateOptions 是“本次模型生成请求”的参数集合，用来控制模型如何生成回答，
-                // 例如最大输出 token 数、温度等采样参数。这里用 builder 逐项设置；当前只显式
-                // 设置最大输出 token 数，未设置的选项由 AgentScope / 模型服务使用各自默认值。
+                .stream(true)
                 .generateOptions(GenerateOptions.builder()
-                        // 限制模型本次“生成内容”的最大 token 数，不是字符数，也不是输入上下文长度。
-                        // 上限太小会让回答变短或被截断；某些带推理过程的模型还会把推理 token
-                        // 计入生成预算，因此可见回答可能比预期更短。上限越大，模型最多可生成的内容越多。
                         .maxCompletionTokens(properties.maxCompletionTokens())
                         .build())
                 .build();
     }
 
+    /**
+     * Agent Bean：挂上 Redis 状态存储与短期记忆中间件链。
+     *
+     * <p>stateStore 决定会话状态（上下文 + 摘要）存到哪里；middleware 决定每轮推理前
+     * 如何恢复、压缩与准入。三个中间件作为方法参数注入（而非配置类字段），避免配置类与
+     * 中间件之间形成 Bean 循环依赖。注册顺序与执行顺序解耦，SDK 按各自 order 排序。
+     */
     @Bean
-    ReActAgent agent(OpenAIChatModel chatModel) {
+    ReActAgent agent(OpenAIChatModel chatModel, AgentStateStore agentStateStore,
+            ContextRecoveryMiddleware contextRecovery, GuardedCompactionMiddleware guardedCompaction,
+            InputTokenBudgetMiddleware inputTokenBudget) {
         return ReActAgent.builder()
                 .name("learning-agent")
                 .sysPrompt("你是一个简洁、准确的问答助手。")
                 .model(chatModel)
+                // 会话状态落 Redis：摘要消息与最近原文同一个 key。
+                .stateStore(agentStateStore)
+                // 短期记忆中间件链（执行序：恢复 5 → 压缩守卫 4 → token 准入 0）。
+                .middleware(contextRecovery)
+                .middleware(guardedCompaction)
+                .middleware(inputTokenBudget)
                 .build();
     }
-
 }

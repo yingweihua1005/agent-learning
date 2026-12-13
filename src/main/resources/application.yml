@@ -4,11 +4,46 @@ server:
 spring:
   application:
     name: agent-learning
+  datasource:
+    url: ${AGENT_DB_URL:jdbc:mysql://localhost:3306/agent_learning_short_term?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai}
+    username: ${AGENT_DB_USERNAME:root}
+    password: ${AGENT_DB_PASSWORD:}
+    driver-class-name: com.mysql.cj.jdbc.Driver
+  data:
+    redis:
+      url: ${AGENT_REDIS_URL:redis://localhost:6379}
 
 agent:
   model:
-    # 兼容 OpenAI Chat Completions 协议的服务地址，例如 https://api.openai.com/v1
+    # 兼容 OpenAI Chat Completions 协议的服务地址。
     base-url: ${AGENT_MODEL_BASE_URL}
     api-key: ${AGENT_MODEL_API_KEY}
     model: ${AGENT_MODEL_NAME}
     max-completion-tokens: 1024
+
+  # 会话内短期记忆：摘要消息与最近几轮原文同处 Redis 的同一个 AgentState key。
+  memory:
+    redis-url: ${AGENT_REDIS_URL:redis://localhost:6379}
+    state-key-prefix: "agent-learning:short-term:"
+    state-idle-ttl-hours: 48
+    context:
+      # Redis 热状态缺失时，从 MySQL 最近 SUCCEEDED 轮次重建上下文的条数上限。
+      recovery-turn-limit: 10
+      # 恢复注入的 token 硬预算；留空回落到 compaction.keep-tokens。
+      # recovery-max-tokens: 8000
+    compaction:
+      # 对话 token 超过该值即触发压缩；压缩后保留最近原文的 token 带宽。
+      trigger-tokens: 32000
+      keep-tokens: 8000
+      # 收益守卫：压缩后 token 必须小于原 token ×(1 - min-shrink-ratio)。
+      min-shrink-ratio: 0.30
+      # 连续摘要失败达到该次数后熔断本会话自动压缩，计数在 Redis 跨实例共享。
+      max-consecutive-failures: 3
+      failure-ttl-hours: 24
+    token:
+      # 整包输入 token 上限（system+历史+本轮+工具）；留空=不启用准入。
+      max-input-tokens: ${AGENT_MAX_INPUT_TOKENS:}
+
+mybatis-plus:
+  configuration:
+    map-underscore-to-camel-case: true
