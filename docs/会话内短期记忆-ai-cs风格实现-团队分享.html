@@ -114,6 +114,7 @@ ol,ul{padding-left:24px}li+li{margin-top:8px}li::marker{color:var(--teal);font-w
 .source{gap:8px 16px;margin-top:18px}
 .source a{font:13px/1.6 var(--mono)}
 footer{margin-top:30px}
+.svgmap svg{display:block;width:100%;height:auto}
 @media(max-width:1050px){.page,.top{padding-inline:25px}.page{grid-template-columns:170px minmax(0,1fr);gap:24px}.box{padding:18px}}
 @media(max-width:920px){.page{display:block}aside{position:static}nav{display:flex;flex-wrap:wrap;margin:14px 0 0;gap:6px 14px}nav a{border:0;padding:4px;gap:5px;font-size:14px}#hero{padding-top:25px}}
 @media(max-width:720px){body{font-size:16px}.lead{font-size:17px}.page,.top{padding-inline:17px}.top{height:56px}.brand{font-size:16px}.actions span{display:none}section{padding:36px 0}.box{padding:17px 14px}.node{width:100%}.node b,.piece b{font-size:16px}.rail{flex-direction:column;gap:3px}.rail .arrow{transform:rotate(90deg);height:22px}table{font-size:14px}td,th{padding:9px 6px}td:first-child{width:26%}pre{font-size:13px;padding:13px}.lab{grid-template-columns:1fr;gap:10px}}
@@ -138,7 +139,8 @@ td,th,li,details p,.note,.source,.lead,.callout{font-size:10pt}
 <div class="page">
 <aside><p>本次分享</p>
 <nav aria-label="文章目录">
-<a href="#hero" class="active"><span>01</span>一句话概括</a>
+<a href="#map" class="active"><span>00</span>全貌 · 节点地图</a>
+<a href="#hero"><span>01</span>一句话概括</a>
 <a href="#flow"><span>02</span>端到端链路</a>
 <a href="#chain"><span>03</span>三道中间件</a>
 <a href="#recover"><span>04</span>冷启动恢复</a>
@@ -151,6 +153,153 @@ td,th,li,details p,.note,.source,.lead,.callout{font-size:10pt}
 </nav>
 <small>源码基线 <b class="mono">86e47c5</b> + 工作区改造<br>分支 <b class="mono">feature/short-term-memory-aics-style</b><br>2026-12-14</small></aside>
 <main>
+<section id="map">
+<div class="label">00 &nbsp; / &nbsp; 全局节点地图</div>
+<h2>先看全貌：一次提问经过的每一个处理节点</h2>
+<p>这张图按<strong>真实代码调用顺序</strong>展开：从前端提交、HTTP 入口、会话编排，到上下文的四个来源、三道推理前中间件、模型调用，再到响应分片与成功轮次落库。每个方框都是一个真实处理节点，不是概念示意。颜色按职责区分：<b>绿</b>=冷热状态恢复，<b>蓝</b>=压缩守卫，<b>金</b>=输入准入，<b>红</b>=失败分支。看完这张图再看后面的分章细节。</p>
+<figure class="box">
+<div class="fig">图 0 &nbsp; / &nbsp; 端到端节点地图（每个节点均对应真实代码）</div>
+<div class="svgmap">
+<svg viewBox="0 0 1100 1713" width="100%" role="img" xmlns="http://www.w3.org/2000/svg" style="font-family:-apple-system,BlinkMacSystemFont,'PingFang SC','Microsoft YaHei',sans-serif">
+<title>会话内短期记忆端到端节点地图</title>
+<desc>从前端提问、HTTP 入口、会话编排、上下文四来源、三道推理前中间件、模型调用，到响应分片与成功轮次落库的完整处理节点树。</desc>
+<line x1="550.0" y1="104.0" x2="550.0" y2="125.0" stroke="#7396a4" stroke-width="1.6" fill="none"/>
+<line x1="550.0" y1="125.0" x2="550.0" y2="139.0" stroke="#7396a4" stroke-width="1.6" fill="none"/>
+<polygon points="544.0,137.0 556.0,137.0 550.0,145.0" fill="#7396a4"/>
+<line x1="550.0" y1="232.0" x2="550.0" y2="253.0" stroke="#7396a4" stroke-width="1.6" fill="none"/>
+<line x1="550.0" y1="253.0" x2="550.0" y2="267.0" stroke="#7396a4" stroke-width="1.6" fill="none"/>
+<polygon points="544.0,265.0 556.0,265.0 550.0,273.0" fill="#7396a4"/>
+<line x1="550.0" y1="360.0" x2="550.0" y2="381.0" stroke="#7396a4" stroke-width="1.6" fill="none"/>
+<line x1="550.0" y1="381.0" x2="550.0" y2="395.0" stroke="#7396a4" stroke-width="1.6" fill="none"/>
+<polygon points="544.0,393.0 556.0,393.0 550.0,401.0" fill="#7396a4"/>
+<line x1="550.0" y1="488.0" x2="550.0" y2="509.0" stroke="#7396a4" stroke-width="1.6" fill="none"/>
+<line x1="151.0" y1="509.0" x2="949.0" y2="509.0" stroke="#7396a4" stroke-width="1.6" fill="none"/>
+<line x1="151.0" y1="509.0" x2="151.0" y2="523.0" stroke="#7396a4" stroke-width="1.6" fill="none"/>
+<polygon points="145.0,521.0 157.0,521.0 151.0,529.0" fill="#7396a4"/>
+<line x1="417.0" y1="509.0" x2="417.0" y2="523.0" stroke="#7396a4" stroke-width="1.6" fill="none"/>
+<polygon points="411.0,521.0 423.0,521.0 417.0,529.0" fill="#7396a4"/>
+<line x1="683.0" y1="509.0" x2="683.0" y2="523.0" stroke="#7396a4" stroke-width="1.6" fill="none"/>
+<polygon points="677.0,521.0 689.0,521.0 683.0,529.0" fill="#7396a4"/>
+<line x1="949.0" y1="509.0" x2="949.0" y2="523.0" stroke="#7396a4" stroke-width="1.6" fill="none"/>
+<polygon points="943.0,521.0 955.0,521.0 949.0,529.0" fill="#7396a4"/>
+<line x1="151.0" y1="616.0" x2="151.0" y2="671.0" stroke="#7396a4" stroke-width="1.6" fill="none"/>
+<line x1="417.0" y1="633.0" x2="417.0" y2="671.0" stroke="#7396a4" stroke-width="1.6" fill="none"/>
+<line x1="683.0" y1="650.0" x2="683.0" y2="671.0" stroke="#7396a4" stroke-width="1.6" fill="none"/>
+<line x1="949.0" y1="616.0" x2="949.0" y2="671.0" stroke="#7396a4" stroke-width="1.6" fill="none"/>
+<line x1="151.0" y1="671.0" x2="949.0" y2="671.0" stroke="#7396a4" stroke-width="1.6" fill="none"/>
+<line x1="550.0" y1="671.0" x2="550.0" y2="685.0" stroke="#7396a4" stroke-width="1.6" fill="none"/>
+<polygon points="544.0,683.0 556.0,683.0 550.0,691.0" fill="#7396a4"/>
+<line x1="550.0" y1="778.0" x2="550.0" y2="799.0" stroke="#7396a4" stroke-width="1.6" fill="none"/>
+<line x1="550.0" y1="799.0" x2="550.0" y2="813.0" stroke="#7396a4" stroke-width="1.6" fill="none"/>
+<polygon points="544.0,811.0 556.0,811.0 550.0,819.0" fill="#7396a4"/>
+<line x1="550.0" y1="923.0" x2="550.0" y2="944.0" stroke="#7396a4" stroke-width="1.6" fill="none"/>
+<line x1="550.0" y1="944.0" x2="550.0" y2="958.0" stroke="#7396a4" stroke-width="1.6" fill="none"/>
+<polygon points="544.0,956.0 556.0,956.0 550.0,964.0" fill="#7396a4"/>
+<line x1="550.0" y1="1085.0" x2="550.0" y2="1106.0" stroke="#7396a4" stroke-width="1.6" fill="none"/>
+<line x1="550.0" y1="1106.0" x2="550.0" y2="1120.0" stroke="#7396a4" stroke-width="1.6" fill="none"/>
+<polygon points="544.0,1118.0 556.0,1118.0 550.0,1126.0" fill="#7396a4"/>
+<line x1="550.0" y1="1230.0" x2="550.0" y2="1251.0" stroke="#7396a4" stroke-width="1.6" fill="none"/>
+<line x1="550.0" y1="1251.0" x2="550.0" y2="1265.0" stroke="#7396a4" stroke-width="1.6" fill="none"/>
+<polygon points="544.0,1263.0 556.0,1263.0 550.0,1271.0" fill="#7396a4"/>
+<line x1="550.0" y1="1358.0" x2="550.0" y2="1379.0" stroke="#7396a4" stroke-width="1.6" fill="none"/>
+<line x1="195.3" y1="1379.0" x2="904.7" y2="1379.0" stroke="#7396a4" stroke-width="1.6" fill="none"/>
+<line x1="195.3" y1="1379.0" x2="195.3" y2="1393.0" stroke="#7396a4" stroke-width="1.6" fill="none"/>
+<polygon points="189.3,1391.0 201.3,1391.0 195.3,1399.0" fill="#7396a4"/>
+<line x1="550.0" y1="1379.0" x2="550.0" y2="1393.0" stroke="#7396a4" stroke-width="1.6" fill="none"/>
+<polygon points="544.0,1391.0 556.0,1391.0 550.0,1399.0" fill="#7396a4"/>
+<line x1="904.7" y1="1379.0" x2="904.7" y2="1393.0" stroke="#7396a4" stroke-width="1.6" fill="none"/>
+<polygon points="898.7,1391.0 910.7,1391.0 904.7,1399.0" fill="#7396a4"/>
+<line x1="195.3" y1="1486.0" x2="195.3" y2="1558.0" stroke="#7396a4" stroke-width="1.6" fill="none"/>
+<line x1="550.0" y1="1537.0" x2="550.0" y2="1558.0" stroke="#7396a4" stroke-width="1.6" fill="none"/>
+<line x1="904.7" y1="1503.0" x2="904.7" y2="1558.0" stroke="#7396a4" stroke-width="1.6" fill="none"/>
+<line x1="195.3" y1="1558.0" x2="904.7" y2="1558.0" stroke="#7396a4" stroke-width="1.6" fill="none"/>
+<line x1="550.0" y1="1558.0" x2="550.0" y2="1572.0" stroke="#7396a4" stroke-width="1.6" fill="none"/>
+<polygon points="544.0,1570.0 556.0,1570.0 550.0,1578.0" fill="#7396a4"/>
+<rect x="220.0" y="18.0" width="660.0" height="86.0" rx="9" fill="#132e3a" stroke="#132e3a" stroke-width="1.2"/>
+<text x="550.0" y="42.0" text-anchor="middle" font-size="15.5" font-weight="700" fill="#ffffff">前端提交提问</text>
+<text x="550.0" y="64.0" text-anchor="middle" font-size="13" fill="#c9dade">index.html · fetch POST /api/ask/stream</text>
+<text x="550.0" y="81.0" text-anchor="middle" font-size="13" fill="#c9dade">带上 currentSessionId 与 question</text>
+<rect x="220.0" y="146.0" width="660.0" height="86.0" rx="9" fill="#ffffff" stroke="#b9ccd2" stroke-width="1.2"/>
+<text x="550.0" y="170.0" text-anchor="middle" font-size="15.5" font-weight="700" fill="#132e3a">QuestionController.askStream</text>
+<text x="550.0" y="192.0" text-anchor="middle" font-size="13" fill="#536c77">@Valid 参数校验 · SSE 协议包装</text>
+<text x="550.0" y="209.0" text-anchor="middle" font-size="13" fill="#536c77">无业务判断：事件名与载荷由业务层产出</text>
+<rect x="220.0" y="274.0" width="660.0" height="86.0" rx="9" fill="#ffffff" stroke="#b9ccd2" stroke-width="1.2"/>
+<text x="550.0" y="298.0" text-anchor="middle" font-size="15.5" font-weight="700" fill="#132e3a">ConversationServiceImpl.askStream</text>
+<text x="550.0" y="320.0" text-anchor="middle" font-size="13" fill="#536c77">resolveSessionId（首轮生成 UUID）· 发 start 帧</text>
+<text x="550.0" y="337.0" text-anchor="middle" font-size="13" fill="#536c77">Flux 冷流：订阅那一刻才真正发起模型调用</text>
+<rect x="220.0" y="402.0" width="660.0" height="86.0" rx="9" fill="#ffffff" stroke="#b9ccd2" stroke-width="1.2"/>
+<text x="550.0" y="426.0" text-anchor="middle" font-size="15.5" font-weight="700" fill="#132e3a">AgentRuntime.streamEvents</text>
+<text x="550.0" y="448.0" text-anchor="middle" font-size="13" fill="#536c77">构造 RuntimeContext(userId, sessionId)</text>
+<text x="550.0" y="465.0" text-anchor="middle" font-size="13" fill="#536c77">这两个标识是定位同一份 AgentState 的钥匙</text>
+<rect x="26.0" y="530.0" width="250.0" height="86.0" rx="9" fill="#ffffff" stroke="#b9ccd2" stroke-width="1.2"/>
+<text x="151.0" y="554.0" text-anchor="middle" font-size="15.5" font-weight="700" fill="#132e3a">系统提示词</text>
+<text x="151.0" y="576.0" text-anchor="middle" font-size="13" fill="#536c77">SDK sysPrompt 独立装配</text>
+<text x="151.0" y="593.0" text-anchor="middle" font-size="13" fill="#536c77">不参与压缩，不进 Redis</text>
+<rect x="292.0" y="530.0" width="250.0" height="103.0" rx="9" fill="#e2f5ef" stroke="#90cdbf" stroke-width="1.2"/>
+<text x="417.0" y="554.0" text-anchor="middle" font-size="15.5" font-weight="700" fill="#0f6e56">Redis 热状态</text>
+<text x="417.0" y="576.0" text-anchor="middle" font-size="13" fill="#324e5c">TtlAgentStateStore.load</text>
+<text x="417.0" y="593.0" text-anchor="middle" font-size="13" fill="#324e5c">读 agent_state key：摘要 + 最近原文</text>
+<text x="417.0" y="610.0" text-anchor="middle" font-size="13" fill="#324e5c">命中即 EXPIRE 滑动续期</text>
+<rect x="558.0" y="530.0" width="250.0" height="120.0" rx="9" fill="#e2f5ef" stroke="#90cdbf" stroke-width="1.2"/>
+<text x="683.0" y="554.0" text-anchor="middle" font-size="15.5" font-weight="700" fill="#0f6e56">MySQL 冷恢复</text>
+<text x="683.0" y="576.0" text-anchor="middle" font-size="13" fill="#324e5c">仅热状态缺失时触发</text>
+<text x="683.0" y="593.0" text-anchor="middle" font-size="13" fill="#324e5c">findRecentSucceeded(limit=10)</text>
+<text x="683.0" y="610.0" text-anchor="middle" font-size="13" fill="#324e5c">按轮重建 USER / ASSISTANT 对</text>
+<text x="683.0" y="627.0" text-anchor="middle" font-size="13" fill="#324e5c">applyTokenBudget（整轮丢弃）</text>
+<rect x="824.0" y="530.0" width="250.0" height="86.0" rx="9" fill="#ffffff" stroke="#b9ccd2" stroke-width="1.2"/>
+<text x="949.0" y="554.0" text-anchor="middle" font-size="15.5" font-weight="700" fill="#132e3a">本轮提问</text>
+<text x="949.0" y="576.0" text-anchor="middle" font-size="13" fill="#536c77">SDK 注入 input.messages</text>
+<text x="949.0" y="593.0" text-anchor="middle" font-size="13" fill="#536c77">位于 system 与历史之后</text>
+<rect x="220.0" y="692.0" width="660.0" height="86.0" rx="9" fill="#ffffff" stroke="#b9ccd2" stroke-width="1.2"/>
+<text x="550.0" y="716.0" text-anchor="middle" font-size="15.5" font-weight="700" fill="#132e3a">SDK 组装 ReasoningInput</text>
+<text x="550.0" y="738.0" text-anchor="middle" font-size="13" fill="#536c77">input.messages = system + 历史 + 本轮</text>
+<text x="550.0" y="755.0" text-anchor="middle" font-size="13" fill="#536c77">随后进入中间件链 · order 5 → 4 → 0</text>
+<rect x="220.0" y="820.0" width="660.0" height="103.0" rx="9" fill="#e2f5ef" stroke="#90cdbf" stroke-width="1.2"/>
+<text x="550.0" y="844.0" text-anchor="middle" font-size="15.5" font-weight="700" fill="#0f6e56">① ContextRecoveryMiddleware (order=5)</text>
+<text x="550.0" y="866.0" text-anchor="middle" font-size="13" fill="#324e5c">热状态命中 → 零查询放行</text>
+<text x="550.0" y="883.0" text-anchor="middle" font-size="13" fill="#324e5c">冷启动 → 把 MySQL 恢复的历史注入 input 与 state.context</text>
+<text x="550.0" y="900.0" text-anchor="middle" font-size="13" fill="#324e5c">异常 → 按空上下文放行，不阻断对话</text>
+<rect x="220.0" y="965.0" width="660.0" height="120.0" rx="9" fill="#ebf2fc" stroke="#aec9eb" stroke-width="1.2"/>
+<text x="550.0" y="989.0" text-anchor="middle" font-size="15.5" font-weight="700" fill="#0c447c">② GuardedCompactionMiddleware (order=4)</text>
+<text x="550.0" y="1011.0" text-anchor="middle" font-size="13" fill="#324e5c">triggerTokens≥32000 才压缩 · 先拆出 system</text>
+<text x="550.0" y="1028.0" text-anchor="middle" font-size="13" fill="#324e5c">ConversationCompactor：LLM 摘要 → [摘要 + 最近原文 tail]</text>
+<text x="550.0" y="1045.0" text-anchor="middle" font-size="13" fill="#324e5c">G1 非空非占位 / G2 收缩≥30% / G3 未熔断</text>
+<text x="550.0" y="1062.0" text-anchor="middle" font-size="13" fill="#324e5c">通过→写回 Redis state.context + 计数 reset；不过→保留原文 + 失败计数+1</text>
+<rect x="220.0" y="1127.0" width="660.0" height="103.0" rx="9" fill="#fff1dd" stroke="#edc58e" stroke-width="1.2"/>
+<text x="550.0" y="1151.0" text-anchor="middle" font-size="15.5" font-weight="700" fill="#94511b">③ InputTokenBudgetMiddleware (order=0)</text>
+<text x="550.0" y="1173.0" text-anchor="middle" font-size="13" fill="#324e5c">整包计数 messages + tools</text>
+<text x="550.0" y="1190.0" text-anchor="middle" font-size="13" fill="#324e5c">超 maxInputTokens → Flux.error → fail-closed</text>
+<text x="550.0" y="1207.0" text-anchor="middle" font-size="13" fill="#324e5c">超限输入绝不发给模型</text>
+<rect x="220.0" y="1272.0" width="660.0" height="86.0" rx="9" fill="#132e3a" stroke="#132e3a" stroke-width="1.2"/>
+<text x="550.0" y="1296.0" text-anchor="middle" font-size="15.5" font-weight="700" fill="#ffffff">ReActAgent → OpenAIChatModel</text>
+<text x="550.0" y="1318.0" text-anchor="middle" font-size="13" fill="#c9dade">DeepSeek（兼容 OpenAI 协议）· 流式输出</text>
+<text x="550.0" y="1335.0" text-anchor="middle" font-size="13" fill="#c9dade">摘要与近期原文已在同一次输入里</text>
+<rect x="26.0" y="1400.0" width="338.7" height="86.0" rx="9" fill="#ffffff" stroke="#b9ccd2" stroke-width="1.2"/>
+<text x="195.3" y="1424.0" text-anchor="middle" font-size="15.5" font-weight="700" fill="#132e3a">TextBlockDeltaEvent</text>
+<text x="195.3" y="1446.0" text-anchor="middle" font-size="13" fill="#536c77">→ delta 帧</text>
+<text x="195.3" y="1463.0" text-anchor="middle" font-size="13" fill="#536c77">前端逐字渲染正文分片</text>
+<rect x="380.7" y="1400.0" width="338.7" height="137.0" rx="9" fill="#e2f5ef" stroke="#90cdbf" stroke-width="1.2"/>
+<text x="550.0" y="1424.0" text-anchor="middle" font-size="15.5" font-weight="700" fill="#0f6e56">AgentResultEvent</text>
+<text x="550.0" y="1446.0" text-anchor="middle" font-size="13" fill="#324e5c">→ commitAnswer</text>
+<text x="550.0" y="1463.0" text-anchor="middle" font-size="13" fill="#324e5c">sessionRepository.ensureExists（会话行）</text>
+<text x="550.0" y="1480.0" text-anchor="middle" font-size="13" fill="#324e5c">turnRepository.insertSucceeded → MySQL turn 事实源</text>
+<text x="550.0" y="1497.0" text-anchor="middle" font-size="13" fill="#324e5c">TtlAgentStateStore.save → Redis 写回 + EXPIRE</text>
+<text x="550.0" y="1514.0" text-anchor="middle" font-size="13" fill="#324e5c">发出 done 帧</text>
+<rect x="735.3" y="1400.0" width="338.7" height="103.0" rx="9" fill="#fdeceb" stroke="#e5a6a2" stroke-width="1.2"/>
+<text x="904.7" y="1424.0" text-anchor="middle" font-size="15.5" font-weight="700" fill="#a13936">失败路径</text>
+<text x="904.7" y="1446.0" text-anchor="middle" font-size="13" fill="#324e5c">流式 → onErrorResume → error 帧（retryable=false）</text>
+<text x="904.7" y="1463.0" text-anchor="middle" font-size="13" fill="#324e5c">非流式 → ApiExceptionHandler 映射 413 / 500</text>
+<text x="904.7" y="1480.0" text-anchor="middle" font-size="13" fill="#324e5c">失败不落 SUCCEEDED 轮次</text>
+<rect x="220.0" y="1579.0" width="660.0" height="86.0" rx="9" fill="#ffffff" stroke="#b9ccd2" stroke-width="1.2"/>
+<text x="550.0" y="1603.0" text-anchor="middle" font-size="15.5" font-weight="700" fill="#132e3a">下一轮带着同一个 sessionId 提问</text>
+<text x="550.0" y="1625.0" text-anchor="middle" font-size="13" fill="#536c77">Redis 命中热状态 → 零查询续接</text>
+<text x="550.0" y="1642.0" text-anchor="middle" font-size="13" fill="#536c77">TTL 空闲过期 → 从 MySQL turn 冷恢复</text>
+</svg>
+</div>
+<figcaption>两个存储各司其职：Redis 的 <code>agent_state</code> 一个 key 同时装摘要和最近原文，由 <code>TtlAgentStateStore</code> 滑动续期；MySQL 的 <code>turn</code> 表只存 SUCCEEDED 轮次，是 Redis 过期后冷恢复的事实源。虚线之外的失败路径不落库。文末回到起点构成闭环：同一 sessionId 续接，TTL 过期则走冷恢复。</figcaption>
+</figure>
+</section>
+
 
 <section id="hero">
 <div class="label">01 &nbsp; / &nbsp; 核心命题</div>
