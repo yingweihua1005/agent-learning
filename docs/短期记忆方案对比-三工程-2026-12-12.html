@@ -1,0 +1,323 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>短期记忆方案对比：ai-cs-platform vs customer-service-agent vs agent-learning · 2026-12-12</title>
+<style>
+  :root{
+    --bg:#f5f6f8; --card:#ffffff; --ink:#1f2430; --sub:#565d6b; --line:#e4e7ec;
+    --blue-bg:#E6F1FB; --blue-line:#185FA5; --blue-ink:#0C447C;
+    --teal-bg:#E1F5EE; --teal-line:#0F6E56; --teal-ink:#085041;
+    --amber-bg:#FAEEDA; --amber-line:#854F0B; --amber-ink:#633806;
+    --red-bg:#FBE9E7; --red-line:#A32D2D; --red-ink:#791F1F;
+    --grey-bg:#F2F3F5; --purple-bg:#EEF2FB; --purple-line:#5A5FA5; --purple-ink:#3A3F80;
+  }
+  *{box-sizing:border-box;}
+  body{margin:0;background:var(--bg);color:var(--ink);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;
+    line-height:1.72;font-size:15px;}
+  .wrap{max-width:1160px;margin:0 auto;padding:36px 26px 80px;}
+  h1{font-size:27px;line-height:1.3;margin:0 0 8px;color:var(--blue-ink);}
+  h2{font-size:21px;margin:44px 0 14px;padding-left:12px;border-left:4px solid var(--blue-line);color:var(--blue-ink);}
+  h3{font-size:16px;margin:26px 0 10px;color:var(--teal-ink);}
+  p{margin:10px 0;}
+  .meta{color:var(--sub);font-size:13px;margin-bottom:26px;}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:20px 22px;margin:16px 0;
+    box-shadow:0 1px 2px rgba(16,24,40,.03);}
+  .lead{background:var(--blue-bg);border:1px solid var(--blue-line);border-radius:12px;padding:18px 22px;margin:18px 0;}
+  .lead b{color:var(--blue-ink);}
+  .winner{background:var(--teal-bg);border:1px solid var(--teal-line);border-radius:12px;padding:18px 22px;margin:18px 0;}
+  .winner b{color:var(--teal-ink);}
+  table{width:100%;border-collapse:collapse;margin:14px 0;font-size:13.2px;background:var(--card);}
+  th,td{border:1px solid var(--line);padding:9px 11px;text-align:left;vertical-align:top;}
+  th{background:var(--blue-bg);color:var(--blue-ink);font-weight:600;}
+  tr:nth-child(even) td{background:#fafbfc;}
+  code{background:var(--grey-bg);border:1px solid var(--line);border-radius:5px;padding:1px 5px;font-size:12.3px;
+    font-family:"SF Mono",Menlo,Consolas,monospace;color:var(--blue-ink);}
+  .tag{display:inline-block;border-radius:20px;padding:2px 10px;font-size:12px;font-weight:600;margin:2px 3px 2px 0;}
+  .t-blue{background:var(--blue-bg);color:var(--blue-ink);}
+  .t-teal{background:var(--teal-bg);color:var(--teal-ink);}
+  .t-amber{background:var(--amber-bg);color:var(--amber-ink);}
+  .t-red{background:var(--red-bg);color:var(--red-ink);}
+  .t-grey{background:var(--grey-bg);color:var(--sub);}
+  .callout{border-radius:10px;padding:14px 18px;margin:14px 0;border:1px solid;}
+  .c-blue{background:var(--blue-bg);border-color:var(--blue-line);}
+  .c-teal{background:var(--teal-bg);border-color:var(--teal-line);}
+  .c-amber{background:var(--amber-bg);border-color:var(--amber-line);}
+  .c-red{background:var(--red-bg);border-color:var(--red-line);}
+  .callout .h{font-weight:700;margin-bottom:4px;}
+  .c-blue .h{color:var(--blue-ink);} .c-teal .h{color:var(--teal-ink);}
+  .c-amber .h{color:var(--amber-ink);} .c-red .h{color:var(--red-ink);}
+  ul,ol{margin:8px 0 8px 4px;padding-left:22px;}
+  li{margin:5px 0;}
+  .path{font-family:"SF Mono",Menlo,Consolas,monospace;font-size:12px;color:var(--sub);}
+  .yes{color:var(--teal-line);font-weight:700;} .no{color:var(--red-line);font-weight:700;} .part{color:var(--amber-line);font-weight:700;}
+  .score{font-size:13px;color:var(--sub);}
+  .grid2{display:grid;grid-template-columns:1fr 1fr;gap:16px;}
+  .grid3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:14px;}
+  @media(max-width:820px){.grid2,.grid3{grid-template-columns:1fr;}}
+  svg text{font-family:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;}
+  .foot{margin-top:50px;padding-top:18px;border-top:1px solid var(--line);color:var(--sub);font-size:12.5px;}
+  .h-a{background:var(--blue-bg) !important;color:var(--blue-ink) !important;}
+  .h-b{background:var(--teal-bg) !important;color:var(--teal-ink) !important;}
+  .h-c{background:var(--purple-bg) !important;color:var(--purple-ink) !important;}
+  .rank{font-size:15px;font-weight:700;}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <h1>短期记忆方案对比：三工程横向评测</h1>
+  <div class="meta">调研日期 2026-12-12　·　范围：ai-cs-platform / customer-service-agent / agent-learning　·　评价口径：商用级 / 工业级 / 主流成熟，不因工程定位或量级降级　·　本次纯源码分析，未改任何实现代码</div>
+
+  <div class="winner">
+    <b>总览结论（先给答案）：</b>以"工业级成熟主流短期记忆"衡量，<b>ai-cs-platform 明显领先（8.4/10）</b>——它是唯一做到「LLM 摘要压缩 + 收益守卫 + 跨实例熔断 + 输入 token 预算 + 完整 E2E」全链路的工程；<b>customer-service-agent 居中（6.8/10）</b>，压缩守卫语义正确但缺熔断计数、独立指标与 token 预算；<b>agent-learning 暂处基础档（4.6/10）</b>，走"按消息数裁剪 + MySQL 恢复"路线，无 LLM 摘要压缩、无用户隔离、无自动化测试。三者不是"对错"，而是<b>投入与场景成熟度</b>的差异。
+  </div>
+
+  <div class="callout c-amber" style="margin-top:14px">
+    <div class="h">阅读提示：第 7 节是对本文评分的独立复核与修正</div>
+    <p style="margin:4px 0">另有第三方 agent 基于 <span class="path">short-term-memory-comparison.md</span> 给出了不同视角的评分（ai-cs 71 / agent-learning 62，百分制）。<b>第 7 节</b>以中立专家视角逐条回代码核验了它的断言，说明哪些属实、哪些可商榷、以及它揭示了本文评分的哪些盲点。<b>建议连同第 3 节与第 7 节一起看</b>，避免只凭单一视角下结论。</p>
+  </div>
+
+  <h2>0. 先把"短期记忆"定义清楚（避免与长期记忆混淆）</h2>
+  <div class="callout c-blue">
+    <div class="h">本报告口径：短期记忆 = 会话级上下文管理</div>
+    <p style="margin:4px 0">短期记忆指<b>单个会话内</b>、供模型当轮推理使用的上下文，核心是"如何记住上一轮、如何不让上下文爆炸、如何在多实例下延续"。它<b>不等于</b>长期记忆（跨会话的用户事实），也<b>不等于</b>输入安全守卫。三者的机制归属必须分清：</p>
+  </div>
+  <table>
+    <thead><tr><th style="width:150px">概念</th><th style="width:180px">归属子系统</th><th>做什么 / 触发时机</th><th>产物与去向</th></tr></thead>
+    <tbody>
+      <tr><td><b>短期记忆 / 上下文压缩</b></td><td>会话上下文管理（本报告主题）</td><td>对话中、token/消息数超阈值时，把旧历史压成摘要或裁剪；原文被替换/移出</td><td>压缩后的 context 留在 AgentState（Redis），供后续轮次读取</td></tr>
+      <tr><td><b>会话蒸馏</b></td><td>长期记忆</td><td>会话结束后只读提取 0~3 条稳定事实；原文不改写</td><td>写入 long_term_memory 表，跨会话召回</td></tr>
+      <tr><td><b>会话摘要注入</b></td><td>跨会话连续体验（介于两者之间）</td><td>下一会话开启时，把上一会话的结构化摘要拼进 prompt 作为背景</td><td>只作参考，不改写原文；CS-agent 有，ai-cs 目前只落库不注入</td></tr>
+      <tr><td><b>输入守卫 / 意图识别</b></td><td>安全与路由（非记忆）</td><td>每轮对输入做注入检测、意图分类；不使用会话历史做压缩</td><td>放行/拦截/路由决策，不进入长期上下文</td></tr>
+    </tbody>
+  </table>
+  <p class="score">证据：<span class="path">ai-cs design-context-memory.md §2</span>、<span class="path">CS-agent TECHNICAL_DESIGN.md §8.1/8.2</span>、<span class="path">agent-learning docs/short-term-memory-comparison.md §1</span>。</p>
+
+  <h2>1. 三工程实现还原</h2>
+
+  <h3>1.1 ai-cs-platform：SDK 压缩 + 自研收益守卫 + 跨实例熔断</h3>
+  <p>短期记忆走<b>框架 CompactionConfig 触发 + 自研 GuardedCompactionMiddleware 守卫</b>的组合。默认 <code>triggerTokens=32000 / keepTokens=8000</code>，超阈值用真实模型把旧历史压成摘要。设计上刻意给 SDK 传"常规永不触发"配置，只为保留其爆窗应急兜底；常规压缩由守卫中间件（order=2）独占。</p>
+  <div class="card" style="background:var(--grey-bg);">
+<pre style="margin:0;font-size:12.3px;color:var(--ink);font-family:'SF Mono',Menlo,Consolas,monospace;">每轮推理前 onReasoning（order=2）
+  → G3 前置：Redis 连续失败计数 ≥ 3 → 跳过本轮压缩（不阻断对话）
+  → 拆出 system 消息 → 调 SDK ConversationCompactor.compactIfNeeded()
+       ├─ Optional.empty（未触发）→ 原样放行
+       ├─ 异常 → onErrorResume：不提交 + 失败计数+1 + 原样放行
+       └─ 返回 compacted → 三道守卫：
+            G1 摘要非空且非 SDK 占位串
+            G2 压后 token &lt; 原 ×(1−0.30)
+            G3 已在入口检查
+          → 全过才「唯一提交点」clear+addAll 到 AgentState + 失败计数清零
+          → 任一不过：不提交（原文从未被改）+ WARN + 失败计数+1</pre>
+  </div>
+  <p><b>关键增强</b>：失败计数走 Redis（<code>aics:agent:compaction:fail:{tenant}:{user}:{session}</code>，INCR/DEL/TTL 24h），多 Pod 共享——7070 失败 1 次 + 7071 失败 1 次 = 2，避免每 Pod 各记各的导致熔断永不触发。另有 <code>TokenUsageService</code> 三层账本（轮级 HASH / 用户日 STRING / 平台 SQL SUM），Lua 脚本原子完成"幂等 SET NX + 双账 INCRBY + 明细 RPUSH + 首次设 TTL"，用于输入 token 预算与防滥用。</p>
+  <p class="score">证据：<span class="path">agent/memory/GuardedCompactionMiddleware.java:55,105,112,guard()</span>、<span class="path">agent/memory/CompactionFailureCounter.java</span>、<span class="path">service/TokenUsageService.java:RECORD_LUA</span>、<span class="path">agent/HarnessAgentRuntime.java:193-220,299-301</span>、<span class="path">config/AiCsProperties.java:313-337</span>。</p>
+
+  <h3>1.2 customer-service-agent：框架压缩 + 快照/还原守卫</h3>
+  <p>同样基于框架 <code>CompactionConfig</code>（生产 <code>triggerTokens=20000 / triggerMessages=24 / keepMessages=12 / keepTokens=4000</code>，摘要用 chatModel），但守卫路径不同：<code>CompactionBenefitGuard</code> 用<b>两个协同中间件</b>——外层 <code>SnapshotMw</code>（order=2）压缩前把完整历史快照进 RuntimeContext，内层 <code>GuardMw</code>（order=0）在框架压缩后校验：摘要 token 未降到原历史 70% 以下、或命中失败占位串，就把 AgentState 还原为快照并放行压缩前输入。</p>
+  <p><b>与 ai-cs 的本质差异</b>：CS-agent 是"让框架先改、不行再还原"（有快照、依赖 applyToContext 可被覆盖），ai-cs 是"守卫先拦、不行就不提交"（无快照、原文从未被改）。两者语义等价，但 ai-cs 的提交点拦截更干净、且额外有失败计数熔断。CS-agent <b>没有 Redis 失败计数、没有熔断、没有独立指标</b>（仅 WARN 日志），<code>maxRatio</code> 与失败占位串是 <code>withDefaults()</code> 硬编码 0.7，未进配置类。</p>
+  <p><b>亮点</b>：<code>ConversationSummarizer</code> 在转人工时读最近 8 轮生成四节结构化摘要写 <code>cs_handoff.summary</code>（LLM 不可用时回退真实原文拼接，不造假）；<code>session_summaryService.buildInjection()</code> 把会话摘要按 SESSION_SUMMARY 策略注入下一会话，支撑跨会话连续性——这是 ai-cs 目前没有的。</p>
+  <p class="score">证据：<span class="path">agent/CompactionBenefitGuard.java:44,58-60,71,GuardMw</span>、<span class="path">agent/ConversationSummarizer.java</span>、<span class="path">agent/AgentTurnRunner.java:1300-1306</span>、<span class="path">agent/DomainAgentRegistry.java:275-298</span>、<span class="path">application.yml:372-382</span>。</p>
+
+  <h3>1.3 agent-learning：按消息数裁剪 + MySQL 恢复 + CAS 并发保护</h3>
+  <p>走<b>完全不同的路线</b>：不用 LLM 摘要压缩，而是轮次成功后<b>按消息条数裁剪</b> Redis 中的 AgentState（<code>max-history-messages=20</code>，偶数保证落在问答边界），早期消息直接移出上下文、保留原文不摘要。会话空闲 <code>48h</code> 后 Redis 状态过期，下次可从 MySQL 最近 SUCCEEDED 轮次重建（<code>restoreState</code>）。</p>
+  <p><b>并发保护是它最强的部分</b>：Redis 会话租约 + 看门狗续期、MySQL <code>active_turn_id</code> 校验、AgentScope 显式版本冲突失败（<code>getVersioned</code>/<code>saveIfVersion</code> CAS）、"dirty 标记 + MySQL 提交成功后才清标记"的两阶段收口——这些是前两个工程没有细做的。但短期记忆本身<b>缺三块关键能力</b>：无 LLM 摘要压缩（长会话 token 仍会线性膨胀，20 条很长的问答可超限）、无输入 token 预算（只有 <code>maxCompletionTokens=1024</code> 限输出）、<b>无用户隔离</b>（<code>FIXED_USER_ID = "agent-learning-user"</code> 全局固定）。且当前分支 <code>stage3</code> <b>没有测试目录</b>，无可核验的自动化验证。</p>
+  <p class="score">证据：<span class="path">agent/AgentRuntime.java:restoreState/compactHistory</span>、<span class="path">config/MemoryProperties.java</span>、<span class="path">config/TtlAgentStateStore.java:131-168</span>、<span class="path">service/impl/ConversationServiceImpl.java:88,175,358</span>、<span class="path">application.yml:31-47</span>。</p>
+
+  <h2>2. 三大能力维度的横向对比</h2>
+
+  <h3>2.1 上下文长度控制</h3>
+  <table>
+    <thead><tr><th style="width:150px">维度</th><th class="h-a">ai-cs-platform</th><th class="h-b">customer-service-agent</th><th class="h-c">agent-learning</th></tr></thead>
+    <tbody>
+      <tr><td><b>压缩方式</b></td><td><span class="yes">LLM 摘要</span>，真实模型压旧历史</td><td><span class="yes">LLM 摘要</span>，chatModel + 自建 summary prompt</td><td><span class="part">按消息数裁剪</span>，无 LLM 摘要</td></tr>
+      <tr><td><b>触发/保留</b></td><td>32k token 触发 / 保留 8k 原文</td><td>20k token 或 24 条触发 / 保留 12 条、4k</td><td>轮次成功后 &gt;20 条裁剪至问答边界</td></tr>
+      <tr><td><b>输入 token 预算</b></td><td><span class="yes">有</span>：三层账本 + 用户日额度准入（fail-closed）</td><td><span class="part">弱</span>：max-context-tokens=32000 配置预留，无准入计量</td><td><span class="no">无</span>：仅限输出 1024，输入无预算</td></tr>
+      <tr><td><b>无收益保护</b></td><td><span class="yes">提交点拦截</span>：G1/G2/G3，原文不被改</td><td><span class="yes">快照还原</span>：70% 收缩率 + 失败占位串</td><td>不摘要，无此问题；但裁剪可能丢早期信息</td></tr>
+      <tr><td><b>失败熔断</b></td><td><span class="yes">有</span>：Redis 连续失败 3 次熔断 + 24h TTL</td><td><span class="no">无</span>：失败只 WARN，下轮重试（无熔断）</td><td>不适用（无摘要调用）</td></tr>
+      <tr><td><b>跨实例状态</b></td><td>Redis agent_state + Redis 失败计数，双实例 E2E</td><td>Redis AgentStateStore + TtlAgentStateStore（共享）</td><td>Redis 状态 + CAS + dirty 标记，两阶段收口</td></tr>
+      <tr><td><b>状态过期/恢复</b></td><td>摘要失败计数 24h TTL；会话状态无应用级 TTL</td><td>TtlAgentStateStore 会话状态 TTL</td><td><span class="yes">滑动 TTL 48h</span> + MySQL 成功轮次恢复</td></tr>
+      <tr><td><b>用户隔离</b></td><td><span class="yes">真实</span> tenantId:userId</td><td><span class="yes">真实</span> tenantId + userId</td><td><span class="no">固定</span> agent-learning-user</td></tr>
+    </tbody>
+  </table>
+
+  <h3>2.2 观测、验证与工程完整度</h3>
+  <table>
+    <thead><tr><th style="width:150px">维度</th><th class="h-a">ai-cs-platform</th><th class="h-b">customer-service-agent</th><th class="h-c">agent-learning</th></tr></thead>
+    <tbody>
+      <tr><td><b>指标/日志</b></td><td><span class="part">日志为主</span>：结构化 WARN/INFO 含 reason/token；设计中的 Prom 计数器未接后端</td><td>WARN 日志，无独立指标</td><td>StateConflictMetrics（乐观锁冲突）等，压缩无指标</td></tr>
+      <tr><td><b>自动化测试</b></td><td><span class="yes">有</span>：守卫 6 单测 + token 单测 + 4.2 专项 E2E 报告</td><td><span class="yes">有</span>：守卫 4 单测（无收益/失败/放行/未压缩）</td><td><span class="no">无</span>：当前分支无测试目录</td></tr>
+      <tr><td><b>真 E2E 证据</b></td><td><span class="yes">完整</span>：758→412 token、指代接续、跨实例熔断、成功后清零；含真实日志</td><td><span class="part">部分</span>：设计文档+单测，无本次双实例压缩 E2E 报告</td><td><span class="no">无</span>：仅静态源码核查文档</td></tr>
+      <tr><td><b>降级语义</b></td><td><span class="yes">清晰</span>：压缩失败不提交、对话照常；token 计量失败不打断在途轮</td><td><span class="yes">清晰</span>：还原后放行、对话照常</td><td>Redis 状态丢失→MySQL 恢复；Redis 整体不可用无法对话</td></tr>
+      <tr><td><b>已知边界</b></td><td>领域 Agent 未挂守卫；摘要曾丢产品型号价格；阈值基于估算</td><td>守卫未覆盖所有 Agent；maxRatio 硬编码；无熔断</td><td>无 token 预算；无用户隔离；SSE 首帧取消清理缺口</td></tr>
+    </tbody>
+  </table>
+
+  <h2>3. 打分（工业级成熟主流 · 10 分制）</h2>
+  <p>按短期记忆的七个商用判据逐项打分，每项 10 分。判据：压缩能力、收益与失败保护、输入 token 治理、多实例一致性、可观测与验证、用户隔离、工程完整度。</p>
+
+  <div class="card" style="background:#fafbfc;">
+  <svg viewBox="0 0 680 425" width="100%" role="img" aria-label="三工程短期记忆 7 维度 10 分制雷达图：ai-cs-platform 约8.4，customer-service-agent 约6.8，agent-learning 约4.6">
+  <text x="16" y="24" font-size="13" font-weight="700" fill="#0C447C">短期记忆 · 7 维度评分（满分 10）</text>
+  <polygon points="300.0,181.0 320.8,190.4 326.2,211.2 312.0,228.0 288.0,228.0 273.8,211.2 279.2,190.4" fill="none" stroke="#e4e7ec" stroke-width="1"/>
+  <polygon points="300.0,157.0 341.5,175.8 352.4,217.4 324.0,251.0 276.0,251.0 247.6,217.4 258.5,175.8" fill="none" stroke="#e4e7ec" stroke-width="1"/>
+  <polygon points="300.0,133.0 362.3,161.2 378.6,223.6 336.0,274.0 264.0,274.0 221.4,223.6 237.7,161.2" fill="none" stroke="#e4e7ec" stroke-width="1"/>
+  <polygon points="300.0,109.0 383.0,146.6 404.8,229.8 348.0,297.0 252.0,297.0 195.2,229.8 217.0,146.6" fill="none" stroke="#e4e7ec" stroke-width="1"/>
+  <polygon points="300.0,85.0 403.8,132.0 431.0,236.0 360.0,320.0 240.0,320.0 169.0,236.0 196.2,132.0" fill="none" stroke="#e4e7ec" stroke-width="1"/>
+  <line x1="300" y1="205" x2="300.0" y2="85.0" stroke="#e4e7ec" stroke-width="1"/>
+  <line x1="300" y1="205" x2="403.8" y2="132.0" stroke="#e4e7ec" stroke-width="1"/>
+  <line x1="300" y1="205" x2="431.0" y2="236.0" stroke="#e4e7ec" stroke-width="1"/>
+  <line x1="300" y1="205" x2="360.0" y2="320.0" stroke="#e4e7ec" stroke-width="1"/>
+  <line x1="300" y1="205" x2="240.0" y2="320.0" stroke="#e4e7ec" stroke-width="1"/>
+  <line x1="300" y1="205" x2="169.0" y2="236.0" stroke="#e4e7ec" stroke-width="1"/>
+  <line x1="300" y1="205" x2="196.2" y2="132.0" stroke="#e4e7ec" stroke-width="1"/>
+  <polygon points="300.0,115.6 370.9,143.8 396.6,226.1 352.8,293.6 250.8,293.6 199.7,230.2 219.7,143.8" fill="#E6F1FB" fill-opacity="0.35" stroke="#185FA5" stroke-width="2"/>
+  <polygon points="300.0,128.8 355.5,157.0 370.5,221.6 339.6,277.4 256.8,277.4 221.0,221.6 234.0,164.9" fill="#E1F5EE" fill-opacity="0.30" stroke="#0F6E56" stroke-width="2" stroke-dasharray="5,4"/>
+  <polygon points="300.0,151.0 328.8,169.7 336.4,213.0 316.8,251.0 278.4,251.0 265.6,213.0 273.2,169.7" fill="#EEF2FB" fill-opacity="0.35" stroke="#5A5FA5" stroke-width="2" stroke-dasharray="2,3"/>
+  <text x="300.0" y="41.0" text-anchor="middle" font-size="12" font-weight="600" fill="#1f2430">压缩能力</text>
+  <text x="431.0" y="104.0" text-anchor="start" font-size="12" font-weight="600" fill="#1f2430">收益/失败保护</text>
+  <text x="463.0" y="246.0" text-anchor="start" font-size="12" font-weight="600" fill="#1f2430">token 治理</text>
+  <text x="373.0" y="362.0" text-anchor="start" font-size="12" font-weight="600" fill="#1f2430">多实例一致</text>
+  <text x="227.0" y="362.0" text-anchor="end" font-size="12" font-weight="600" fill="#1f2430">观测/验证</text>
+  <text x="137.0" y="246.0" text-anchor="end" font-size="12" font-weight="600" fill="#1f2430">用户隔离</text>
+  <text x="169.0" y="104.0" text-anchor="end" font-size="12" font-weight="600" fill="#1f2430">工程完整度</text>
+  <rect x="482" y="118" width="184" height="52" rx="9" fill="#E6F1FB" stroke="#185FA5" stroke-width="1.2"/>
+  <text x="494" y="139" font-size="12" font-weight="700" fill="#0C447C">ai-cs-platform</text>
+  <text x="494" y="158" font-size="15" font-weight="700" fill="#185FA5">8.4 / 10</text>
+  <rect x="482" y="180" width="184" height="52" rx="9" fill="#E1F5EE" stroke="#0F6E56" stroke-width="1.2"/>
+  <text x="494" y="201" font-size="12" font-weight="700" fill="#085041">customer-service-agent</text>
+  <text x="494" y="220" font-size="15" font-weight="700" fill="#0F6E56">6.8 / 10</text>
+  <rect x="482" y="242" width="184" height="52" rx="9" fill="#EEF2FB" stroke="#5A5FA5" stroke-width="1.2"/>
+  <text x="494" y="263" font-size="12" font-weight="700" fill="#3A3F80">agent-learning</text>
+  <text x="494" y="282" font-size="15" font-weight="700" fill="#5A5FA5">4.6 / 10</text>
+  <text x="482" y="318" font-size="11" fill="#565d6b">蓝实线 ai-cs　·　青虚线 csa</text>
+  <text x="482" y="336" font-size="11" fill="#565d6b">紫点线 agent-learning</text>
+  </svg>
+  </div>
+
+  <table>
+    <thead><tr><th>判据</th><th style="width:105px">ai-cs</th><th style="width:105px">cs-agent</th><th style="width:105px">agent-learning</th><th>打分依据</th></tr></thead>
+    <tbody>
+      <tr><td><b>压缩能力</b></td><td class="yes" style="text-align:center"><b>9</b></td><td class="yes" style="text-align:center"><b>9</b></td><td style="text-align:center">5</td><td>前两者用 LLM 摘要 + 保留带；agent-learning 只按条数裁剪、长问答仍膨胀。</td></tr>
+      <tr><td><b>收益/失败保护</b></td><td class="yes" style="text-align:center"><b>9</b></td><td style="text-align:center">7</td><td style="text-align:center">5</td><td>ai-cs 三守卫 + 提交点拦截 + Redis 熔断；cs-agent 快照还原但无熔断；agent-learning 无摘要保护需求但也无质量兜底。</td></tr>
+      <tr><td><b>输入 token 治理</b></td><td class="yes" style="text-align:center"><b>9</b></td><td style="text-align:center">5</td><td class="no" style="text-align:center">3</td><td>ai-cs 三层账本 + 日额度准入；cs-agent 配置预留无计量；agent-learning 只限输出。</td></tr>
+      <tr><td><b>多实例一致</b></td><td class="yes" style="text-align:center"><b>9</b></td><td style="text-align:center">7</td><td style="text-align:center">7</td><td>ai-cs 双实例 E2E + Redis 熔断计数；cs-agent Redis 共享状态无熔断计数；agent-learning CAS 强但无 E2E。</td></tr>
+      <tr><td><b>观测/验证</b></td><td class="yes" style="text-align:center"><b>9</b></td><td style="text-align:center">6</td><td class="no" style="text-align:center">3</td><td>ai-cs 有 4.2 专项 E2E 报告 + 单测；cs-agent 4 单测无双实例压缩 E2E；agent-learning 无测试目录。</td></tr>
+      <tr><td><b>用户隔离</b></td><td class="yes" style="text-align:center"><b>9</b></td><td class="yes" style="text-align:center"><b>9</b></td><td class="no" style="text-align:center">2</td><td>前两者真实 tenantId+userId；agent-learning 全局固定 user id。</td></tr>
+      <tr><td><b>工程完整度</b></td><td style="text-align:center">8</td><td style="text-align:center">7</td><td style="text-align:center">6</td><td>ai-cs 略胜在熔断/账本；cs-agent 守卫+摘要注入完整；agent-learning 并发保护强但无测试、阈值硬编码。</td></tr>
+      <tr style="background:var(--teal-bg)"><td><b>平均（满分 10）</b></td><td class="yes" style="text-align:center"><b>8.4</b></td><td style="text-align:center"><b>6.8</b></td><td style="text-align:center"><b>4.6</b></td><td><b>ai-cs 领先</b>，优势集中在失败保护、token 治理与验证充分度。</td></tr>
+    </tbody>
+  </table>
+
+  <h2>4. ai-cs-platform 是否达到工业级成熟主流？</h2>
+  <div class="callout c-teal">
+    <div class="h">判定：架构与工程范式达标，是三家里唯一接近"成熟主流"的；但有 4 处明确边界，尚不能称"完全成熟"。</div>
+    <p style="margin:4px 0"><b>达标部分</b>：压缩触发配置化、收益守卫（失败/无收益不提交、保留原文，对标 LangChain / OpenAI Agents SDK / Google ADK / Claude Code 的主流共识）、Redis 跨实例熔断、输入 token 准入、真实 E2E（含双实例与故障路径）——骨架与主流框架同构，且守卫设计有源码调研支撑（对齐 LangChain 已修复的占位串反模式、Claude Code 熔断阈值）。</p>
+    <p style="margin:4px 0"><b>四处未达"成熟"的边界</b>：① 摘要语义质量只靠收缩率判大小，历史 E2E 出现过"压缩通过但丢失产品型号价格"；② 领域子 Agent 未挂守卫（只有主 Harness 挂），守卫覆盖不全；③ 指标停留日志，未接 Prometheus；④ 阈值基于 token 估算，system/工具/输出空间未纳入完整预算。这些都是"可运营成熟度"的缺口，不是架构错误。</p>
+  </div>
+
+  <h2>5. 选型结论与补短建议</h2>
+  <div class="winner">
+    <p style="margin:4px 0"><b>若目标是"商用级客服 agent 的短期记忆"，以 ai-cs-platform 为蓝本</b>：它是唯一把上下文压缩当成"可运营生产链路"来做的——触发可配、失败不提交、跨实例熔断、输入预算、E2E 全证据。cs-agent 的快照/还原守卫语义正确、且会话摘要注入体验更好，可作为补短来源；agent-learning 的"Redis 热状态 + MySQL 恢复 + CAS 并发保护"值得借鉴到状态一致性设计，但整体尚未达到商用短期记忆的完整度。</p>
+    <p style="margin:4px 0"><b>三个工程各自要补的：</b></p>
+    <ul style="margin:6px 0">
+      <li><b>ai-cs</b>：把守卫下沉到领域 Agent（现仅主 Harness 有）；给摘要质量加"关键信息保留率"验收（订单号/型号/价格）；指标接 Prometheus；把 system/工具/输出纳入 token 预算。</li>
+      <li><b>cs-agent</b>：把 maxRatio 与失败占位串移进配置类；补 Redis 失败计数/熔断（对齐 ai-cs G3）；补压缩专项双实例 E2E 报告；把守卫覆盖到所有 Agent。</li>
+      <li><b>agent-learning</b>：上线前必须做真实用户隔离（去 FIXED_USER_ID）、引入推理前输入 token 预算、补自动化测试与双实例接续 E2E；长会话场景再评估是否上 LLM 摘要压缩。</li>
+    </ul>
+  </div>
+
+  <h2>6. 代码 / 类清单</h2>
+  <div class="callout c-teal">
+    <div class="h">本次任务说明</div>
+    <p style="margin:4px 0">本次为<b>纯源码分析</b>，<b>未改动任何实现代码</b>，仅新增本文档：<span class="path">agent-learning/docs/短期记忆方案对比-三工程-2026-12-12.html</span>。下表按工程与职责列出三项目短期记忆涉及的类，便于按图索骥。</p>
+  </div>
+  <table>
+    <thead><tr><th style="width:290px">类 / 文件</th><th>职责与关键方法</th></tr></thead>
+    <tbody>
+      <tr><td colspan="2" style="background:var(--blue-bg);color:var(--blue-ink);font-weight:700">① ai-cs-platform（短期记忆主链）</td></tr>
+      <tr><td><span class="path">agent/memory/GuardedCompactionMiddleware.java</span></td><td><b>核心</b>：onReasoning 三道守卫；guard() G1/G2；提交点 clear+addAll；失败不提交。</td></tr>
+      <tr><td><span class="path">agent/memory/CompactionFailureCounter.java</span></td><td>Redis INCR/DEL/TTL 连续失败计数与熔断，多 Pod 共享。</td></tr>
+      <tr><td><span class="path">service/TokenUsageService.java</span></td><td>token 三层账本；RECORD_LUA 原子幂等累加；checkUserQuota/enforceQuota 准入。</td></tr>
+      <tr><td><span class="path">agent/HarnessAgentRuntime.java</span></td><td>装配：neverTrigger config 保 SDK 兜底 + 守卫中间件(order=2) + 真实 32k/8k config。</td></tr>
+      <tr><td><span class="path">config/AiCsProperties.java</span> / <span class="path">application.yml</span> / <span class="path">service/GuardContextAssembler.java</span></td><td>Compaction 配置绑定；上下文组装（守卫增强）。</td></tr>
+      <tr><td><span class="path">test/.../GuardedCompactionMiddlewareTest.java</span> / <span class="path">openspec/.../test-report-4.2.md</span></td><td>6 项守卫单测 + 4.2 真 E2E 报告（含双实例熔断日志）。</td></tr>
+      <tr><td colspan="2" style="background:var(--teal-bg);color:var(--teal-ink);font-weight:700">② customer-service-agent（短期记忆主链）</td></tr>
+      <tr><td><span class="path">agent/CompactionBenefitGuard.java</span></td><td><b>核心</b>：SnapshotMw(order=2) 快照 + GuardMw(order=0) 收益校验/还原；withDefaults() 0.7 阈值。</td></tr>
+      <tr><td><span class="path">agent/ConversationSummarizer.java</span></td><td>转人工四节摘要（最近 8 轮），LLM 不可用时回退原文拼接不造假。</td></tr>
+      <tr><td><span class="path">agent/AgentTurnRunner.java</span> / <span class="path">service/impl/SessionSummaryServiceImpl.java</span></td><td>会话摘要按 SESSION_SUMMARY 策略注入下一会话（跨会话连续性）；长期记忆蒸馏另属 M3。</td></tr>
+      <tr><td><span class="path">agent/DomainAgentRegistry.java</span> / <span class="path">config/CsProperties.java</span> / <span class="path">config/AgentScopeConfig.java</span></td><td>守卫注册 + CompactionConfig 装配；memory 配置（20k/24 条触发）；RedisAgentStateStore + TtlAgentStateStore。</td></tr>
+      <tr><td><span class="path">test/.../CompactionBenefitGuardTest.java</span></td><td>4 单测：未压缩放行/有效保留/无收益还原/失败摘要还原。</td></tr>
+      <tr><td colspan="2" style="background:var(--purple-bg);color:var(--purple-ink);font-weight:700">③ agent-learning（短期记忆主链）</td></tr>
+      <tr><td><span class="path">agent/AgentRuntime.java</span></td><td><b>核心</b>：restoreState（MySQL 成功轮次恢复）/compactHistory（按消息数裁剪至问答边界）/clearState。</td></tr>
+      <tr><td><span class="path">config/TtlAgentStateStore.java</span> / <span class="path">config/MemoryProperties.java</span></td><td>Redis 状态滑动 TTL + CAS 续期（仅 CAS 成功续期）；记忆配置校验（TTL 正、消息数偶数）。</td></tr>
+      <tr><td><span class="path">service/impl/ConversationServiceImpl.java</span></td><td>dirty 标记 + MySQL 提交成功后清标记；restoreState/compactHistory 调用点；FIXED_USER_ID（用户隔离缺口）。</td></tr>
+      <tr><td><span class="path">concurrency/RedisLockService.java</span> / <span class="path">service/impl/TurnTransactionServiceImpl.java</span></td><td>会话租约 + 看门狗续期 + active_turn_id 校验（并发保护最强项）。</td></tr>
+    </tbody>
+  </table>
+
+  <h2>7. 第三方独立复核：断言核验与对本文评分的修正</h2>
+
+  <div class="callout c-blue">
+    <div class="h">7.1 背景与核查口径</div>
+    <p style="margin:4px 0">另有第三方 agent 产出 <span class="path">agent-learning/docs/short-term-memory-comparison.md</span>，对 <b>ai-cs-platform 与 agent-learning 两个工程</b>的短期记忆做了对比，给出 71 / 62（百分制）的评分。本节以<b>中立专家视角</b>逐条回源码核验它的断言，判断"是不是事实、有无可取之处"，并据此修正本文第 3 节的评分口径。</p>
+    <p style="margin:4px 0"><b>核查版本</b>：agent-learning <code>stage3 / ae8ec02</code>（与报告一致）；ai-cs-platform 当前 HEAD <code>fix/m2-memory-correctness / 8fd1c43</code>，报告引用的是 <code>43d8c59</code>——版本不同，但下列断言在当前 HEAD 仍全部成立。<b>本节为源码 + 仓库既有测试材料的静态核查，未重跑双实例 / 故障测试，未改任何实现代码。</b></p>
+  </div>
+
+  <h3>7.2 逐条断言核验</h3>
+  <table>
+    <thead><tr><th style="width:250px">第三方断言</th><th style="width:92px">核验结果</th><th>关键证据（代码事实）</th></tr></thead>
+    <tbody>
+      <tr><td>ai-cs 主链无 MySQL turn → AgentState 恢复路径</td><td style="color:#0F6E56;font-weight:700">属实</td><td>全仓 grep 无任何重建代码；现有 restore 全是 TenantContext / trace 恢复或 SDK 中断消息。<span class="path">TurnChatServiceImpl.java</span></td></tr>
+      <tr><td>ai-cs 会话租约固定 60s、无续租 / 看门狗</td><td style="color:#0F6E56;font-weight:700">属实</td><td><span class="path">SessionLease.java</span> 仅 tryAcquire / release；<span class="path">application.yml:365</span> = 60000ms，调用点无续期。另有带看门狗的 <span class="path">ChannelConnectionLease</span>，但属"长连接级"非单轮租约。</td></tr>
+      <tr><td>ai-cs 短期状态无应用级 TTL</td><td style="color:#0F6E56;font-weight:700">属实</td><td>全仓 TTL 配置只有摘要失败计数 24h、取消标志 / token 账本 2h、幂等键 24h，<b>无 AgentState TTL</b>——报告对"24h 归属"的区分准确。</td></tr>
+      <tr><td>ai-cs 摘要丢关键细节 / 守卫只挂主 Harness / 断线后台续写</td><td style="color:#0F6E56;font-weight:700">属实</td><td>M4 报告有"压缩通过但丢失产品型号价格"反例；领域 Agent 未挂守卫。与本文 §1.1 / §4 结论一致。</td></tr>
+      <tr><td>agent-learning 从 MySQL 最近 SUCCEEDED 轮次恢复</td><td style="color:#0F6E56;font-weight:700">属实</td><td><span class="path">ConversationServiceImpl.java:169</span> <code>restoreState(...loadRecentAgentContext)</code>，配合 dirty 标记两阶段收口。</td></tr>
+      <tr><td>agent-learning 看门狗续租 + 失权检测</td><td style="color:#0F6E56;font-weight:700">属实</td><td><span class="path">RedisLockService.java</span> 按 1/3 租约间隔续期、renewalLost 计数，提交前 <code>lock.isOwner()</code> 再确认。</td></tr>
+      <tr><td>agent-learning active_turn_id + Redis 版本 CAS 双重校验</td><td style="color:#0F6E56;font-weight:700">属实</td><td><span class="path">TurnTransactionServiceImpl.java:139</span> <code>finishTurn</code> + RUNNING 条件更新；<span class="path">TtlAgentStateStore.java:159</span> <code>saveIfVersion</code> Lua 原子 CAS。</td></tr>
+      <tr><td>agent-learning 48h 滑动 TTL / 用户 ID 固定 / 无测试</td><td style="color:#0F6E56;font-weight:700">属实</td><td><span class="path">application.yml:33</span> <code>state-ttl: 48h</code>；<code>FIXED_USER_ID</code> 全局固定；无 src/test 目录。</td></tr>
+      <tr><td>SSE 首帧断开的清理缺口</td><td style="color:#854F0B;font-weight:700">半属实</td><td>报告自标"来自静态检查，应通过断开用例复现"——是合理怀疑，但<b>未经实证</b>，不能当既定缺陷。</td></tr>
+    </tbody>
+  </table>
+
+  <h3>7.3 可取之处（值得据此修正本文的地方）</h3>
+  <div class="callout c-teal">
+    <div class="h">第三方带来的三个真实增量</div>
+    <p style="margin:4px 0"><b>① 维度补得准</b>：它加入了"Redis 状态丢失后的恢复""状态过期与流式中断"两个本文第 3 节未单列的维度，恰好是本文从"压缩守卫算法"视角看漏的一块——ai-cs 短期记忆的真实画像是<b>"压缩强、状态韧性弱"</b>，agent-learning 相反。</p>
+    <p style="margin:4px 0"><b>② TTL 归属辨析精准</b>：明确指出 ai-cs 的 24h 是摘要失败计数而非状态 TTL，避免把两者混为一谈。</p>
+    <p style="margin:4px 0"><b>③ 分叉观察专业</b>：指出 MySQL 存的是经审核 / 脱敏的业务答复，Redis AgentState 存的是模型原始输出，两者文字可能分叉——"用户看到的"与"模型记住的"不一致，是很深的观察。</p>
+  </div>
+
+  <h3>7.4 可商榷之处（不宜全盘接受）</h3>
+  <div class="callout c-amber">
+    <div class="h">两点保留意见</div>
+    <p style="margin:4px 0"><b>① "上下文控制"给 agent-learning 12/20 偏高</b>：报告正文自己承认"10 轮长问答仍可能超出输入预算、无输入 token 预算"，这恰是长会话的硬缺口，12 分偏宽松。</p>
+    <p style="margin:4px 0"><b>② 版本口径</b>：报告核查 ai-cs 用 <code>43d8c59</code>，当前 HEAD 已到 <code>8fd1c43</code>；断言虽仍成立，正式引用宜注明版本，避免读者跨版本对不上。</p>
+  </div>
+
+  <h3>7.5 客观结论与对本文评分的修正</h3>
+  <div class="callout c-blue">
+    <div class="h">中立结论：两套评分互补，谁"更优"取决于权重</div>
+    <p style="margin:4px 0">本文第 3 节（ai-cs 8.4 / cs-agent 6.8 / agent-learning 4.6）从<b>"压缩守卫 + token 治理 + 验证充分度"</b>视角打分，第三方（71 / 62）从<b>"状态存储与并发一致性 + 恢复韧性"</b>视角打分——<b>维度不同，不可直接相加或互相否定</b>。综合两视角：</p>
+    <table style="margin-top:8px">
+      <thead><tr><th style="width:150px">工程</th><th>第三方视角下的强项</th><th>第三方视角下的真实弱项</th></tr></thead>
+      <tbody>
+        <tr><td><b>ai-cs-platform</b></td><td>摘要守卫、真实租户 / 用户身份、双实例 E2E 证据、流式中断处理</td><td><span style="color:#A32D2D;font-weight:700">无 MySQL 恢复路径</span>、<span style="color:#A32D2D;font-weight:700">租约固定无续期</span>、<span style="color:#A32D2D;font-weight:700">无应用级状态 TTL</span>、输出文本两处存储可能分叉</td></tr>
+        <tr><td><b>agent-learning</b></td><td><span style="color:#0F6E56;font-weight:700">MySQL 成功轮次恢复</span>、<span style="color:#0F6E56;font-weight:700">看门狗续租 + 失权 + 版本 CAS</span>、48h 滑动 TTL</td><td>用户 ID 固定、无输入 token 预算、无自动化测试、Redis 整体不可用时无法对话、SSE 首帧清理缺口（待复现）</td></tr>
+      </tbody>
+    </table>
+    <p style="margin:8px 0 4px"><b>修正后的定论</b>：ai-cs <b>并非全面领先</b>——在"状态恢复 / 租约续期 / 状态 TTL"三项上，agent-learning 确有可验证的优势，本文第 3 节给 agent-learning 的差距（与 ai-cs 相差 3.8 分）主要来自验证证据与用户隔离，而非并发保护本身；这一点应读出。但 ai-cs 在<b>隔离真实性与验证充分度</b>上仍明显领先，第三方给它的 14/15 与 12/15 亦印证。两个工程都<b>未达"完全成熟"</b>，哪套更优取决于把权重放在"长会话压缩质量"还是"状态可靠性"。</p>
+    <p style="margin:4px 0"><b>务实结论仍是取长补短</b>：以 ai-cs 的摘要守卫 + 真实租户身份 + E2E 证据为主干，移植 agent-learning 的 MySQL 成功轮次恢复 + 看门狗续租 / 失权 + 版本 CAS + 应用级 TTL，再补输入 token 预算与自动化测试。第三方报告与本文在这一点上结论一致。</p>
+  </div>
+  <p class="score">第三方报告原文：<span class="path">agent-learning/docs/short-term-memory-comparison.md</span>（核查口径：源码 + 仓库既有测试材料，未重跑双实例 / 故障测试）。本节核验日期 2026-12-12。</p>
+
+  <div class="foot">
+    文档性质：源码事实还原 + 三工程横向对比 + 打分与选型结论，所有结论均标注文件:行号证据。工程路径：<span class="path">/Users/yingweihua/WorkBuddy/ai-cs-platform</span>、<span class="path">/Users/yingweihua/WorkBuddy/customer-service-agent</span>、<span class="path">/Users/yingweihua/WorkBuddy/agent-learning</span>。生成于 2026-12-12。
+  </div>
+
+</div>
+</body>
+</html>

@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>从提问到回复 · Agent 短期记忆全流程</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#e7eef5;color:#112f48;font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;line-height:1.6}
+main{max-width:1000px;margin:auto;background:#fff;padding:36px 48px 32px}
+header{border-bottom:2px solid #193954;padding-bottom:19px;margin-bottom:24px}
+.meta,footer,.bar,.line{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.meta,footer{color:#466279;font-size:15px}.meta{font-weight:600}
+h1{font-size:36px;line-height:1.3;margin:12px 0 10px;letter-spacing:.02em}p{margin:0}header p{font-size:18px;color:#315069}
+.bar{margin:0 0 20px;color:#45657b;font-size:15px}button{font:inherit;background:#fff;border:1px solid #809bae;color:#153a5c;padding:6px 13px;border-radius:7px;cursor:pointer}button:hover{background:#eaf4fc}button:focus-visible,summary:focus-visible{outline:3px solid #197892;outline-offset:3px}
+.track{position:relative;padding-left:47px}
+.track:before{content:"";position:absolute;left:16px;top:18px;bottom:65px;width:2px;background:#a9c1d2}
+.step{position:relative;--ink:#284a65;--edge:#cbd9e4;--bg:#f6f9fc}
+.step+.step{margin-top:21px}
+.step+.step:before{content:"";position:absolute;left:-35px;top:-17px;border-right:2px solid #4c768e;border-bottom:2px solid #4c768e;transform:rotate(45deg);width:8px;height:8px}
+.step:last-child:after{content:"";position:absolute;left:-40px;top:29px;bottom:0;width:18px;background:white}
+.step.memory{--ink:#095d86;--edge:#98c9e4;--bg:#eaf6fd}
+.step.focus{--ink:#104e71;--edge:#dd6655;--bg:#e5f4ff}
+.step.done{--ink:#076657;--edge:#91c9bc;--bg:#edf9f5}
+.number{position:absolute;z-index:1;top:7px;left:-47px;display:grid;place-items:center;background:var(--ink);color:#fff;font:600 15px/1 ui-monospace,monospace;border-radius:50%;height:34px;width:34px}
+.node{background:var(--bg);border:1px solid var(--edge);border-radius:10px;padding:13px 20px 15px}
+.focus .node{border:2px solid var(--edge);padding:12px 19px 14px}
+h2{font-size:21px;color:var(--ink);line-height:1.45;margin:0;font-weight:700}
+.where{font-size:14px;color:var(--ink);font-weight:550;white-space:normal;overflow-wrap:anywhere}
+.node>p,.tree{font-size:17px;margin:5px 0 0}
+.tree{list-style:none;padding-left:10px}.tree li{position:relative;padding:0 0 0 24px}.tree li+li{padding-top:3px}
+.tree li:before,.tree li:after{content:"";position:absolute;left:0}
+.tree li:before{top:0;bottom:0;border-left:1.5px solid #7398b0}
+.tree li:after{top:.79em;width:15px;border-top:1.5px solid #7398b0}
+.tree li+li:after{top:calc(.79em + 3px)}.tree li:last-child:before{bottom:auto;height:calc(.79em + 3px)}
+.tree b{color:var(--ink);font-weight:650}
+code{font:500 .91em/1.5 ui-monospace,"SFMono-Regular",Consolas,monospace;overflow-wrap:anywhere}
+.sequence{display:flex;flex-wrap:wrap;gap:5px 10px;align-items:center;margin-top:9px;color:#104e71;font-size:16px;font-weight:600}
+.sequence span{background:#fff;border-radius:5px;padding:2px 9px;border:1px solid #aac9dd}
+details{margin-top:8px;font-size:15px;color:#2b546b}
+summary{cursor:pointer;width:fit-content;color:#236186;font-weight:550}details p{margin:5px 0 0;border-left:2px solid #94b6cc;padding-left:12px}details code{color:#294d65}
+aside{margin:25px 0 20px;padding:18px 21px;background:#fff5ef;color:#633523;border-left:4px solid #d56147}
+aside h2{color:#913d28;font-size:20px}aside p{font-size:16px;margin:6px 0}aside b{font-weight:650}
+footer{border-top:1px solid #c1d2dc;padding-top:14px;font-size:14px}
+.poster details,.poster .bar{display:none}
+@media(max-width:700px){main{padding:20px 14px}.track{padding-left:33px}.track:before{left:11px}.number{left:-33px;width:25px;height:25px;font-size:12px}.step+.step:before{left:-26px}.step:last-child:after{left:-28px}h1{font-size:27px}header p,.node>p,.tree,aside p{font-size:15px}h2,aside h2{font-size:18px}.where,.meta,footer{font-size:13px}.line{display:block}.node,.focus .node{padding:11px 12px}.tree{padding-left:3px}.tree li{padding-left:16px}.tree li:after{width:10px}aside{padding:14px}.sequence{font-size:14px}summary{padding:5px 0}}
+@media print{body{background:white}main{padding:0}*{print-color-adjust:exact;-webkit-print-color-adjust:exact}.bar,details:not([open]){display:none}.step,aside,header{break-inside:avoid}summary{display:none}.step+.step{margin-top:14px}}
+</style>
+</head>
+<body>
+<main>
+<header>
+<div class="meta"><span>AgentScope Java 2　/　agent-learning</span><span>main · 9539ea5</span></div>
+<h1>从提问到回复，短期记忆怎样参与每一轮？</h1>
+<p>MySQL 保存完整问答和滚动摘要，Redis 缓存近期原文。生成回答前，系统再决定这一轮能带上多少历史。</p>
+</header>
+<div class="bar"><span>跟一遍第 12 轮追问「青竹项目的预算是多少？」</span><button id="toggle" type="button" aria-expanded="false" aria-controls="flow">展开全部示例与源码位置</button></div>
+<div class="track" id="flow">
+<section class="step"><span class="number">01</span><div class="node">
+<div class="line"><h2>前端提交问题，服务端定位会话</h2><span class="where">POST /api/ask</span></div>
+<p>前端发送问题和 requestId。首次提问由服务端创建 sessionId，后续追问沿用同一个 sessionId。</p>
+<ul class="tree"><li><b>请求已成功</b>　拿到会话锁并核对请求后，直接重放 start → done，复用已存回答。</li>
+<li><b>新请求</b>　持有会话锁，在 MySQL 登记当前轮次，把问题写入 turn，状态为 RUNNING。</li></ul>
+<details><summary>示例与源码位置</summary><p>假设前 11 轮均成功，第一轮说过「青竹项目预算 3 万元」。现在用户沿用原会话，发起第 12 轮追问。本轮已有问题，但尚未进入成功历史。<br><code>index.html:506 · QuestionController.ask · ConversationServiceImpl.askStream</code></p></details>
+</div></section>
+<section class="step memory"><span class="number">02</span><div class="node">
+<div class="line"><h2>标记本轮正在写入，读取上次摘要</h2><span class="where">Redis → MySQL</span></div>
+<p>在 Redis 检查是否留有上轮的待提交标记，同时写入本轮标记。再从 MySQL 读取摘要正文和它覆盖到的最后一条 turn.id。</p>
+<details><summary>示例与源码位置</summary><p>假设此前没有生成过摘要，覆盖游标为 0。游标使用数据库自增主键，和标识本轮请求执行者的 UUID 不同。即使 Redis 命中，每轮仍会读取 MySQL 的摘要。<br><code>SessionLock.beginStateWrite · ConversationSessionRepository.loadSummary</code></p></details>
+</div></section>
+<section class="step memory"><span class="number">03</span><div class="node">
+<div class="line"><h2>恢复并裁剪 Redis 里的近期问答</h2><span class="where">AgentRuntime.restoreState → compactHistory</span></div>
+<ul class="tree"><li><b>缓存命中且上轮已确认</b>　沿用 Redis 中的 AgentState，清掉进程内旧快照。</li>
+<li><b>缓存缺失或上轮未确认</b>　从 MySQL 取摘要游标之后最近的成功轮次，按时间正序重建。</li></ul>
+<p>默认最多保留 20 条消息，即 10 轮问答，同时受 24,000 token 限制。按整轮移出旧原文，最近一轮也放不下时可清空原文。Redis 空闲 48 小时后过期。</p>
+<details><summary>示例与源码位置</summary><p>假设前 11 轮合计不到 24,000 token，触发的是轮数上限。Redis 保留第 2～11 轮。即使 Redis 已过期，服务端也能从 MySQL 恢复相同的 10 轮。第 1 轮仍在 MySQL 中，可以参与下一步摘要。<br><code>ConversationServiceImpl.restoreRecentState · loadRecentAgentContext · AgentRuntime.compactHistory</code></p></details>
+</div></section>
+<section class="step"><span class="number">04</span><div class="node">
+<div class="line"><h2>服务端发出首帧，前端保存会话 ID</h2><span class="where">SSE　start</span></div>
+<p>首帧携带 sessionId。随后开始检查摘要，等待期间默认每 15 秒发送一次心跳。</p>
+<details><summary>示例与源码位置</summary><p>前端此时已知道第 12 轮属于哪个会话。接下来即使需要额外调用一次模型整理旧问答，用户也只会看到正式回答的正文。<br><code>ConversationServiceImpl.startChunk · buildChunks · withHeartbeat</code></p></details>
+</div></section>
+<section class="step focus"><span class="number">05</span><div class="node">
+<div class="line"><h2>检查哪些旧问答需要合并进滚动摘要</h2><span class="where">RollingSummary.refresh</span></div>
+<p>从 MySQL 检查游标之后的成功轮次。按消息数和 token 判断哪些问答已超出近期原文窗口。</p>
+<ul class="tree"><li><b>都能放下，或摘要关闭、冷却中</b>　沿用已有摘要。</li>
+<li><b>有旧问答滑出窗口</b>　从最早尚未摘要的轮次开始，每次最多取 8 轮，连同旧摘要交给模型合并。单轮过长时可摘取首尾。</li></ul>
+<p>新摘要须有有效正文、未被截断、最多 512 token，且 token 数低于源内容的 70%。</p>
+<ul class="tree"><li><b>校验通过，锁、轮次和原游标仍匹配</b>　将新摘要和游标一起写入 MySQL，再按新游标重建近期原文，避免重复。</li>
+<li><b>超时或校验失败</b>　沿用旧摘要和游标。默认超时 8 秒，连续失败 3 次后暂停 1 小时。</li></ul>
+<details><summary>示例与源码位置</summary><p>假设第 1 轮压缩后通过校验，摘要里保留了「青竹项目预算 3 万元」。游标前进到第 1 轮的数据库主键，近期原文是第 2～11 轮。摘要校验能检查体积和格式，事实保留情况仍取决于模型。<br><code>RollingSummary.plan · summarize · validate · ConversationSessionRepository.saveSummary</code></p></details>
+</div></section>
+<section class="step focus"><span class="number">06</span><div class="node">
+<div class="line"><h2>给本轮提问留出空间，组装模型输入</h2><span class="where">TokenBudgetMiddleware.fitHistory</span></div>
+<p>先为系统提示和本轮问题预留空间。默认模型输入上限为 32,000 token，剩余空间中最多分给历史 24,000 token。</p>
+<ul class="tree"><li><b>摘要放得下</b>　先以 ASSISTANT 消息放入摘要。放不下就跳过本次注入，MySQL 仍保留摘要。</li>
+<li><b>再选近期原文</b>　从最新一轮往前选，遇到放不下的一轮就停止。必要时可以只带系统提示和本轮问题。</li></ul>
+<div class="sequence" aria-label="模型收到的消息顺序"><span>系统提示</span>→<span>可选摘要</span>→<span>近期问答（从旧到新）</span>→<span>本轮问题</span></div>
+<p>这次筛选只改变发给模型的消息。最终重新计数，仍超限则返回 error，跳过本轮回答生成。</p>
+<details><summary>示例与源码位置</summary><p>预算充足时，模型可以看到第 1 轮的摘要、第 2～11 轮原文和第 12 轮提问。假设本轮还剩 1,000 token 给历史，带标签的摘要占 200，就从最近问答里选出能放进 800 token 的连续部分。<br><code>AgentRuntime.streamEvents · TokenBudgetMiddleware.onReasoning · fitHistory</code></p></details>
+</div></section>
+<section class="step"><span class="number">07</span><div class="node">
+<div class="line"><h2>模型生成回答，前端逐段显示</h2><span class="where">SSE　delta</span></div>
+<p>AgentScope 产生正文分片，服务端通过 SSE 推送 delta。前端按顺序拼接，完整回答还要等数据库提交。</p>
+<details><summary>示例与源码位置</summary><p>例如，页面先显示「青竹项目」，再补上「预算是 3 万元」。分片只负责展示，数据库中仍然只有一条正在执行的轮次。<br><code>ConversationServiceImpl.translate · QuestionController.ask · index.html:550</code></p></details>
+</div></section>
+<section class="step memory"><span class="number">08</span><div class="node">
+<div class="line"><h2>AgentScope 写回会话状态，服务端提交完整回答</h2><span class="where">Redis → MySQL</span></div>
+<p>AgentScope 先把含本轮问答的状态写入 Redis。服务端收到最终结果后，检查回答、会话锁和当前轮次，在 MySQL 事务中写入答案，将 RUNNING 改为 SUCCEEDED。</p>
+<details><summary>示例与源码位置</summary><p>这时第 12 轮成为可恢复的成功历史。摘要通过 RuntimeContext 注入本次推理，Redis 里不会额外多出一条摘要消息。<br><code>ConversationServiceImpl.commitAnswer · TurnTransactionServiceImpl.completeTurn</code></p></details>
+</div></section>
+<section class="step memory"><span class="number">09</span><div class="node">
+<div class="line"><h2>再次裁剪 Redis，确认下轮是否能复用</h2><span class="where">compactHistory → finishStateWrite</span></div>
+<ul class="tree"><li><b>仍持锁且裁剪完成</b>　按同一窗口限制保留近期原文，清除本轮待提交标记。</li>
+<li><b>缓存处理失败或已失锁</b>　保留待提交标记，下轮从 MySQL 重建。已提交的回答仍可返回。</li></ul>
+<details><summary>示例与源码位置</summary><p>第 12 轮成功后，Redis 留下第 3～12 轮。第 2 轮已移出缓存，等下一次提问时再从 MySQL 取出，尝试合并进滚动摘要。<br><code>ConversationServiceImpl.commitAnswer · AgentRuntime.compactHistory · SessionLock.finishStateWrite</code></p></details>
+</div></section>
+<section class="step done"><span class="number">10</span><div class="node">
+<div class="line"><h2>前端收到完整回复，服务端释放会话锁</h2><span class="where">SSE　done</span></div>
+<p>done 带回 sessionId 和完整 answer。前端用最终答案更新气泡，下一次追问沿用该会话。</p>
+<details><summary>示例与源码位置</summary><p>第 12 轮结束时，MySQL 保留全部 12 轮成功问答，滚动摘要已覆盖第 1 轮，Redis 缓存第 3～12 轮。以上为按默认窗口演算的示例。<br><code>ConversationServiceImpl.doneChunk · buildChunks · index.html:554</code></p></details>
+</div></section>
+</div>
+<aside>
+<h2>如果本轮中断，下一轮怎么接上？</h2>
+<p><b>首帧之前</b>　参数有误、会话冲突或准备失败时，前端收到 HTTP 错误。</p>
+<p><b>首帧之后</b>　预算拒绝、生成失败、超时或失锁时，服务端尝试标记 FAILED 并发送 error。客户端断开时，尝试标记 INTERRUPTED。</p>
+<p><b>下轮恢复</b>　未提交的轮次可能已把半轮消息写进 Redis。待提交标记会触发重建，只恢复成功问答，失败和中断轮次也会被排除在摘要之外。</p>
+</aside>
+<footer><span>按纯文本问答链路和默认配置绘制</span><span>红框标出摘要更新与本轮输入筛选</span></footer>
+</main>
+<script>
+const button=document.getElementById("toggle");
+const sections=Array.from(document.querySelectorAll("details"));
+function updateButton(){
+  const expanded=sections.every(section=>section.open);
+  button.setAttribute("aria-expanded",String(expanded));
+  button.textContent=expanded?"收起全部示例与源码位置":"展开全部示例与源码位置";
+}
+for(const section of sections) section.addEventListener("toggle",updateButton);
+button.addEventListener("click",()=>{
+  const show=!sections.every(section=>section.open);
+  for(const section of sections) section.open=show;
+  updateButton();
+});
+</script>
+</body>
+</html>

@@ -1,0 +1,524 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="description" content="feature/short-term-memory-aics-style 分支：会话内短期记忆的实现逻辑、流程图与商用级设计取舍。团队分享材料。">
+<title>会话内短期记忆 · ai-cs 风格实现 · agent-learning 团队分享</title>
+<style>
+:root{
+  --ink:#132e3a;--body:#324e5c;--muted:#536c77;--line:#d7e2e5;--paper:#f6f8f8;
+  --teal:#006d64;--mint:#e2f5ef;--teal-d:#0f6e56;
+  --blue:#275da1;--ice:#ebf2fc;--blue-d:#0c447c;
+  --gold:#94511b;--sand:#fff1dd;
+  --red:#a13936;--rose:#fdeceb;
+  --mono:"SFMono-Regular",Consolas,"Liberation Mono",monospace;
+}
+*{box-sizing:border-box}
+html{scroll-padding-top:85px;scroll-behavior:smooth}
+body{margin:0;color:var(--body);font:17px/1.78 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;background:white;overflow-wrap:anywhere}
+a{color:var(--teal);text-underline-offset:4px}
+h1,h2,h3,p,figure,pre,ol,ul{margin:0}
+h1,h2,h3,strong,b,summary{color:var(--ink)}
+h1{font-size:clamp(33px,4vw,52px);line-height:1.18;letter-spacing:-.04em;margin:12px 0 18px}
+h2{font-size:clamp(25px,2.9vw,34px);line-height:1.35;letter-spacing:-.02em;margin:6px 0 14px}
+h3{font-size:21px;line-height:1.45;margin:28px 0 9px}
+p+p{margin-top:12px}
+small,.note,figcaption,.source{font-size:14px;line-height:1.7;color:var(--muted)}
+code,.mono,pre{font:.9em/1.6 var(--mono);font-variant-ligatures:none}
+code{padding:.14em .32em;color:#245260;background:#eef4f5;border-radius:4px}
+pre{white-space:pre-wrap;background:#112f3b;color:#ecf6f6;padding:19px 23px;border-radius:10px;font-size:15px;margin:14px 0;tab-size:2}
+pre em{color:#80e2cc;font-style:normal}pre i{color:#b6cbd3;font-style:normal}
+button{cursor:pointer;font:inherit;color:var(--ink);border:1px solid #bbcbcf;background:white;border-radius:7px;padding:6px 13px;font-size:14px}
+button:hover,button[aria-pressed=true]{color:white;background:var(--teal);border-color:var(--teal)}
+:focus-visible{outline:3px solid #df8e26;outline-offset:4px}
+.bar{position:sticky;top:0;background:#fff;border-bottom:1px solid var(--line);z-index:5}
+#progress{position:absolute;height:3px;background:var(--teal);bottom:-1px;width:0}
+.top,.page{margin:auto;max-width:1300px;padding-inline:42px}
+.top,.brand,.actions,.label,.source,.controls,.between{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.top,.between{justify-content:space-between}
+.top{height:64px}
+.brand{font:700 18px var(--mono);color:var(--ink);text-decoration:none;letter-spacing:-.5px}
+.brand svg{width:30px}
+.actions{font-size:14px;color:var(--muted)}
+.page{display:grid;grid-template-columns:205px minmax(0,1fr);gap:clamp(28px,5vw,80px)}
+aside{position:sticky;top:110px;align-self:start}
+.label,.fig{color:var(--teal);font-size:13px;font-weight:700;letter-spacing:.09em}
+.label:before{content:"";width:25px;height:3px;background:var(--teal);display:inline-block;vertical-align:middle;margin-right:8px}
+nav{margin:17px 0 22px}
+nav a{display:flex;gap:12px;align-items:center;text-decoration:none;color:var(--muted);font-size:15px;padding:9px 10px;border-left:2px solid var(--line)}
+nav a span{font:13px var(--mono)}
+nav a.active,nav a:hover{background:var(--mint);border-color:var(--teal);color:var(--teal);font-weight:bold}
+main{min-width:0;padding-bottom:50px}
+section{padding:52px 0;border-bottom:1px solid var(--line)}
+#hero{padding-top:44px}
+.lead{font-size:19px;line-height:1.75}
+.baseline{background:#eef4f5;border:1px solid #c6dadd;border-radius:12px;padding:16px 20px;margin:22px 0 0;font-size:15px}
+.baseline b{color:var(--teal)}
+table{width:100%;border-collapse:collapse;margin:16px 0 12px;font-size:16px;line-height:1.62;text-align:left}
+td,th{padding:11px 13px;vertical-align:top;border-bottom:1px solid var(--line)}
+th{font-size:14px;color:var(--muted);background:var(--paper)}
+td:first-child{font-weight:600;color:var(--ink);width:23%}
+td small{display:block}
+.box{background:var(--paper);border:1px solid var(--line);margin:22px 0;border-radius:14px;padding:23px 26px}
+.box>.fig{margin-bottom:15px}
+.flow{margin:0 auto;max-width:820px;text-align:center;font-size:16px;line-height:1.45}
+.node,.piece{background:white;border:1px solid #b9ccd2;border-radius:9px;padding:11px 15px}
+.node{width:80%;margin:auto}
+.node b,.piece b{display:block;font-size:17px}
+.node small,.piece small{display:block;color:var(--body);line-height:1.55;margin-top:3px;font-size:14px}
+.green,.green b{background:var(--mint);border-color:#90cdbf;color:var(--teal-d)}
+.blue,.blue b{background:var(--ice);border-color:#aec9eb;color:var(--blue-d)}
+.gold,.gold b{background:var(--sand);border-color:#edc58e;color:var(--gold)}
+.dark,.dark b{background:var(--ink);border-color:var(--ink);color:white}
+.red,.red b{background:var(--rose);border-color:#e5a6a2;color:var(--red)}
+.arrow{display:flex;justify-content:center;align-items:center;height:30px;color:#47778a;font:22px/1 sans-serif}
+.arrow span{font:13px/1.4 var(--mono);color:var(--muted);padding-left:8px}
+.fork{display:grid;grid-template-columns:1fr 1fr;gap:22px;position:relative;padding:22px 0}
+.fork:before,.fork:after{content:"";position:absolute;left:calc(25% - 6px);right:calc(25% - 6px);height:10px;border:solid #7396a4;border-width:1.5px 1.5px 0;top:11px}
+.fork:after{transform:rotate(180deg);top:auto;bottom:11px}
+.fork .piece{position:relative;display:flex;justify-content:center;flex-direction:column}
+.fork .piece:first-child:before,.fork .piece:first-child:after{content:"";height:11px;border-left:1.5px solid #7396a4;position:absolute;left:calc(100% + 12px);top:-23px}
+.fork .piece:first-child:after{top:auto;bottom:-23px}
+.fork+.arrow{height:18px;margin-top:-7px}
+.rail{display:flex;align-items:stretch;gap:10px;font-size:15px;line-height:1.5;text-align:center}
+.rail .piece{flex:1;display:flex;justify-content:center;flex-direction:column;padding:13px 10px}
+.rail .arrow{align-self:center}
+.gate{display:flex;gap:9px;align-items:flex-start;background:white;border:1px solid var(--line);border-radius:10px;padding:12px 15px;margin:9px 0;text-align:left}
+.gate .tag{flex:0 0 42px;height:42px;border-radius:9px;display:grid;place-items:center;font:700 16px var(--mono);color:white}
+.gate .tag.g1{background:var(--teal)}.gate .tag.g2{background:var(--blue-d)}.gate .tag.g3{background:var(--gold)}
+.gate b{font-size:16px}.gate p{font-size:14px;line-height:1.55;margin-top:2px}
+.callout{border-left:4px solid var(--teal);padding:12px 18px;background:var(--mint);margin-top:20px;font-size:16px;border-radius:0 8px 8px 0}
+.callout.warn{border-color:#d69136;background:#fff7ec}
+.callout.risk{border-color:var(--red);background:var(--rose)}
+.box figcaption,.box>.fig{margin-top:0}
+.box figcaption{margin-top:15px}
+details{border:1px solid var(--line);border-radius:9px;margin-top:14px;padding:13px 18px}
+summary{cursor:pointer;font-weight:600;line-height:1.55}
+details[open] summary{margin-bottom:12px}
+details p,li{font-size:16px}
+ol,ul{padding-left:24px}li+li{margin-top:8px}li::marker{color:var(--teal);font-weight:700}
+.keymap{font:14px/1.7 var(--mono);background:#112f3b;color:#d8ebe9;border-radius:10px;padding:16px 19px;margin:14px 0}
+.keymap .k{color:#ffd98a}.keymap .c{color:#8fe0c4}.keymap .n{color:#b9cdd4}
+.lab{display:grid;grid-template-columns:1fr 1fr;gap:18px;margin-top:16px}
+.lab label{font-size:14px;color:var(--muted);display:block;margin-bottom:2px}
+.lab input[type=range]{width:100%;accent-color:var(--teal);cursor:pointer}
+.lab select{font:inherit;font-size:15px;padding:6px 10px;border:1px solid #bbcbcf;border-radius:7px;background:white;color:var(--ink);width:100%}
+.gate-result{margin-top:16px;padding:14px 17px;border-radius:10px;background:white;border:1px solid var(--line);font-size:15px}
+.gate-result .row{display:flex;justify-content:space-between;padding:5px 0;border-bottom:1px dashed var(--line)}
+.gate-result .row:last-child{border:0}
+.pill{font-weight:700;padding:1px 9px;border-radius:20px;font-size:13px}
+.pill.ok{background:var(--mint);color:var(--teal-d)}.pill.no{background:var(--rose);color:var(--red)}
+.verdict{margin-top:12px;font-size:17px;font-weight:bold;color:var(--ink);padding:11px 14px;border-radius:9px;background:var(--mint)}
+.verdict.reject{background:var(--sand);color:var(--gold)}
+.source{gap:8px 16px;margin-top:18px}
+.source a{font:13px/1.6 var(--mono)}
+footer{margin-top:30px}
+@media(max-width:1050px){.page,.top{padding-inline:25px}.page{grid-template-columns:170px minmax(0,1fr);gap:24px}.box{padding:18px}}
+@media(max-width:920px){.page{display:block}aside{position:static}nav{display:flex;flex-wrap:wrap;margin:14px 0 0;gap:6px 14px}nav a{border:0;padding:4px;gap:5px;font-size:14px}#hero{padding-top:25px}}
+@media(max-width:720px){body{font-size:16px}.lead{font-size:17px}.page,.top{padding-inline:17px}.top{height:56px}.brand{font-size:16px}.actions span{display:none}section{padding:36px 0}.box{padding:17px 14px}.node{width:100%}.node b,.piece b{font-size:16px}.rail{flex-direction:column;gap:3px}.rail .arrow{transform:rotate(90deg);height:22px}table{font-size:14px}td,th{padding:9px 6px}td:first-child{width:26%}pre{font-size:13px;padding:13px}.lab{grid-template-columns:1fr;gap:10px}}
+@page{size:A4;margin:14mm}
+@media print{
+*{print-color-adjust:exact;-webkit-print-color-adjust:exact}
+body{font-size:11pt;line-height:1.55}.page{display:block;padding:0}main{padding:0}
+aside,.bar,.controls{display:none}section,#hero{padding:0;border:none}section+section{break-before:page}
+h1{font-size:27pt}h2{font-size:19pt}h3{font-size:14pt;margin:14px 0 5px}
+h2,h3,.label,summary{break-after:avoid}figure,tr,details,pre,.callout,.box,.gate{break-inside:avoid}
+td,th,li,details p,.note,.source,.lead,.callout{font-size:10pt}
+.box{padding:13px;margin:12px 0}.node,.piece{padding:6px 9px}.arrow{height:21px}
+.node b,.piece b{font-size:11pt}.node small,.piece small,figcaption{font-size:9pt}
+}
+</style>
+</head>
+<body id="top">
+<header class="bar"><div class="top">
+<a class="brand" href="#top"><svg viewBox="0 0 32 32" aria-hidden="true"><path fill="#0e736a" d="M16 1 31 9 16 17 1 9Z"/><path fill="none" stroke="#189d8e" stroke-width="3" d="m2 15 14 7.5L30 15"/><path fill="none" stroke="#153847" stroke-width="3" d="m2 22 14 7.5L30 22"/></svg>agent-learning</a>
+<div class="actions"><span>会话内短期记忆 · ai-cs 风格</span><button onclick="window.print()">打印 / PDF</button></div>
+</div><div id="progress"></div></header>
+<div class="page">
+<aside><p>本次分享</p>
+<nav aria-label="文章目录">
+<a href="#hero" class="active"><span>01</span>一句话概括</a>
+<a href="#flow"><span>02</span>端到端链路</a>
+<a href="#chain"><span>03</span>三道中间件</a>
+<a href="#recover"><span>04</span>冷启动恢复</a>
+<a href="#compact"><span>05</span>守卫压缩</a>
+<a href="#budget"><span>06</span>输入准入</a>
+<a href="#counter"><span>07</span>熔断计数</a>
+<a href="#storage"><span>08</span>数据落点</a>
+<a href="#compare"><span>09</span>易混淆对比</a>
+<a href="#verify"><span>10</span>验证与边界</a>
+</nav>
+<small>源码基线 <b class="mono">86e47c5</b> + 工作区改造<br>分支 <b class="mono">feature/short-term-memory-aics-style</b><br>2026-12-14</small></aside>
+<main>
+
+<section id="hero">
+<div class="label">01 &nbsp; / &nbsp; 核心命题</div>
+<h1>摘要和最近原文，住在同一个 key 里</h1>
+<p class="lead">这套会话内短期记忆，目标是让模型在长对话里既能记住较早的事实，又不会被原文字数撑爆输入窗口。它把「较早对话压成的摘要」和「最近几轮原文」放进同一个 Redis 结构，并在这条链路上加了三个中间件、三道压缩守卫和一个跨实例熔断计数器。热状态还会滑动过期，过期后从 MySQL 的成功轮次重建——这是一条完整的冷启动闭环。</p>
+<div class="baseline">
+<b>阅读前须知 · 源码基线</b><br>
+核心算法（冷恢复 / 三守卫压缩 / 输入准入 / 熔断）来自分支唯一提交 <code>86e47c5</code>（当时包名 <code>com.example.agentlearning</code>）。本地工作区随后做了<strong>未提交的工程化改造</strong>：包名迁到 <code>com.ai.agentlearning</code> 并分层、事实源表从自建 <code>conversation_turn</code> 迁到单库已有的 <code>turn</code> 表、新增 <code>TtlAgentStateStore</code> 让热状态真正可过期。本文按<strong>工作区当前代码</strong>讲述，源码链接指向 <code>com.ai</code> 路径。团队若 checkout 提交节点，会看到旧包名与旧表名，机制一致、落点有差异——以本节为准对照。
+</div>
+<div class="callout"><strong>和工程里另一份分享的区别：</strong>本分支复刻的是 <b>ai-cs-platform 风格</b>——摘要作为一条名为 <code>__compaction_summary__</code> 的消息写回 <code>AgentState.context</code>，与原文同处一个 <code>agent_state</code> key。另一份《短期记忆实现-团队分享》讲的是旧方案：摘要单独存 MySQL、原文按消息条数裁剪。两份材料不要混着看。</div>
+
+<h3>三个问题贯穿整条链路</h3>
+<table>
+<thead><tr><th>问题</th><th>谁负责</th><th>失败时会怎样</th></tr></thead>
+<tbody>
+<tr><td>Redis 热状态没了（过期 / 驱逐），模型为何还能接上话？</td><td>冷恢复中间件从 MySQL 的 <code>turn</code> 成功轮次重建上下文</td><td>按空上下文放行，不阻断对话</td></tr>
+<tr><td>原文越积越多，怎么在不丢关键信息的前提下变短？</td><td>守卫压缩中间件调 SDK 压缩器，三道守卫把关后写回</td><td>不写回，原文完整保留，计数 +1 下轮重试</td></tr>
+<tr><td>发给模型的整包输入超了预算怎么办？</td><td>输入准入中间件在调用前 fail-closed 拒绝</td><td>返回错误流，不产生 context-length 报错和费用</td></tr>
+</tbody>
+</table>
+<p class="note">这里的"短期"严格指同一个 <code>sessionId</code> 内的上下文。本分支固定用户 <code>agent-learning-user</code>，键仍按 sessionId 隔离；新建对话即换会话，不跨会话检索偏好。</p>
+</section>
+
+<section id="flow">
+<div class="label">02 &nbsp; / &nbsp; 全局视角</div>
+<h2>跟着一次追问，走完整条链路</h2>
+<p>从 HTTP 请求到答案落库，一次提问要经过入口、服务层、Agent 调用入口、中间件链、模型，最后把成功轮次写回 MySQL 作为下一次冷恢复的事实源。下图是把所有分支展开后的完整路径。</p>
+<figure class="box">
+<div class="fig">图 1 &nbsp; / &nbsp; 端到端主链路（展开视图）</div>
+<div class="flow">
+<div class="node dark"><b>Controller.ask / askStream</b><small>首次生成 sessionId；非流式走 ask（异常上抛映射 413/500），SSE 发 start → delta → done / error。</small></div>
+<div class="arrow">↓</div>
+<div class="node"><b>ConversationServiceImpl.buildChunks</b><small>先 sessionRepository.ensureExists 建会话行（满足 turn 外键），把 Agent 事件翻译成 StreamChunk。</small></div>
+<div class="arrow">↓</div>
+<div class="node"><b>AgentRuntime.streamEvents(userId, sessionId, question)</b><small>构造 RuntimeContext；userId + sessionId 是中间件定位同一份 AgentState 的钥匙，每轮必须一致。</small></div>
+<div class="arrow"><span>进入 Agent 中间件链 · order 5 → 4 → 0</span></div>
+<div class="node green"><b>① ContextRecoveryMiddleware (order=5)</b><small>热状态缺失（TTL 已过期）才查 turn 表重建；命中则零查询放行。</small></div>
+<div class="arrow">↓</div>
+<div class="node blue"><b>② GuardedCompactionMiddleware (order=4)</b><small>推理前判断是否需要压缩；三道守卫通过才写回 context。</small></div>
+<div class="arrow">↓</div>
+<div class="node gold"><b>③ InputTokenBudgetMiddleware (order=0)</b><small>整包输入计数，超 maxInputTokens 则 fail-closed。</small></div>
+<div class="arrow"><span>next 最终指向 reasoningStream</span></div>
+<div class="node dark"><b>ReActAgent → 模型流式输出</b><small>摘要与近期原文此时已在同一次输入里送给模型。</small></div>
+<div class="arrow">↓</div>
+<div class="node green"><b>AgentResultEvent → turnRepository.insertSucceeded</b><small>只在成功结果事件落一行 SUCCEEDED，带 userId；作为冷恢复事实源。TtlAgentStateStore 同步续期热状态。</small></div>
+</div>
+<figcaption>会话状态（原文 + 摘要）由 RedisAgentStateStore 承载、TtlAgentStateStore 包裹续期；MySQL 的 turn 表只存业务问答轮次。两条存储各司其职，不是同一份数据的两个副本。</figcaption>
+</figure>
+<h3>三个细节，讲清楚就不会踩坑</h3>
+<ul>
+<li><strong>order 越大越先执行。</strong>SDK 语义是 order 降序构成嵌套链，业务中间件顺序是 5 → 4 → 0：先恢复让隐藏历史进入 input，压缩器才有东西可压；压缩在准入之前，准入看到的是处理完成后的最终输入。SDK 还会在业务中间件前额外前置一个 <code>GracefulShutdownMiddleware</code>（默认 order=1），它不参与短期记忆。</li>
+<li><strong><code>next</code> 是链上的下一环，不是终点。</strong>链被包成嵌套函数：恢复的 next 是压缩守卫，压缩守卫的 next 是准入，准入的 next 才是真正发起模型调用的 <code>reasoningStream</code>。每个中间件里的 <code>next.apply(input)</code> 都是"我这一环不改，原样交给下一环"。</li>
+<li><strong>每轮身份必须一致。</strong>userId + sessionId 决定 Redis 键空间，也决定 turn 表查询条件。AgentRuntime 保证每轮都用同一套标识；turn.user_id 与键里的 userId 段是同一个值，否则冷恢复读到的会话和热状态对不上。</li>
+</ul>
+</section>
+
+<section id="chain">
+<div class="label">03 &nbsp; / &nbsp; 组件全景</div>
+<h2>四个自研类在链路上工作，其余交给 SDK</h2>
+<p>整套实现把职责分开，让每一道防线都能单独开关、单独观测，并补齐了"热状态何时消失"这一环。</p>
+<figure class="box">
+<div class="fig">图 2 &nbsp; / &nbsp; 组件与数据流</div>
+<div class="flow">
+<div class="rail">
+<div class="piece green"><b>ContextRecovery</b><small>冷启动回灌<br>order 5</small></div>
+<div class="arrow">→</div>
+<div class="piece blue"><b>GuardedCompaction</b><small>收益守卫压缩<br>order 4</small></div>
+<div class="arrow">→</div>
+<div class="piece gold"><b>InputTokenBudget</b><small>整包准入<br>order 0</small></div>
+<div class="arrow">→</div>
+<div class="piece dark"><b>模型</b><small>reasoningStream</small></div>
+</div>
+<div class="arrow"><span>↓ 压缩守卫与失败计数交互 ↓</span></div>
+<div class="rail">
+<div class="piece red"><b>CompactionFailureCounter</b><small>Redis 共享 · 连续失败达阈值 → 熔断本会话压缩</small></div>
+<div class="arrow">⇄</div>
+<div class="piece"><b>AgentState.context</b><small>摘要 + 近期原文 · 同一个 Redis key · 带滑动 TTL</small></div>
+</div>
+<div class="arrow"><span>↑ 由 TtlAgentStateStore 在每次读写后续期 ↑</span></div>
+<div class="rail">
+<div class="piece blue"><b>TtlAgentStateStore</b><small>装饰器 · 续期状态/版本/索引键 · 空闲 48h 过期</small></div>
+<div class="arrow">⇄</div>
+<div class="piece"><b>turn 表（MySQL）</b><small>事实源 · status=SUCCEEDED 的问答轮次</small></div>
+</div>
+</div>
+<figcaption>压缩模型与问答模型共用同一个 Model Bean——摘要只是一次普通的模型调用。TtlAgentStateStore 让热状态"可过期"，冷恢复才有真实触发场景；两者是一对配套设计。</figcaption>
+</figure>
+<table>
+<thead><tr><th>组件</th><th>触发时机</th><th>改什么 / 不改什么</th><th>观测指标</th></tr></thead>
+<tbody>
+<tr><td>ContextRecoveryMiddleware</td><td>每轮推理前，仅冷启动命中时动作</td><td>改 input.messages 与 state.context；热状态零改动</td><td><code>context.recovered</code> / <code>recovery.truncated</code></td></tr>
+<tr><td>GuardedCompactionMiddleware</td><td>每轮推理前，压缩器判定需要压缩时</td><td>三道守卫全通过才改 state.context 与本次 input</td><td><code>compaction.submitted</code></td></tr>
+<tr><td>InputTokenBudgetMiddleware</td><td>每轮推理前、进入模型前最后一步</td><td>不改输入，只决定放行或返回错误流</td><td><code>token.input.rejected</code></td></tr>
+<tr><td>CompactionFailureCounter</td><td>压缩异常或被守卫拒绝时累加；成功提交时清零</td><td>只动 Redis 计数键</td><td>计数键本身</td></tr>
+<tr><td>TtlAgentStateStore</td><td>状态读写命中 / CAS 成功后</td><td>只续期 Redis 键 TTL，不改状态内容</td><td><code>state.ttl.refresh.failures</code></td></tr>
+</tbody>
+</table>
+</section>
+
+<section id="recover">
+<div class="label">04 &nbsp; / &nbsp; 防线一</div>
+<h2>Redis 热状态过期了，话还能接上吗？</h2>
+<p>会话上下文的热状态只在 Redis 的 AgentState 里。SDK 的 RedisAgentStateStore 只写状态、从不设过期时间——实测写入后状态键、版本键、索引键的 TTL 恒为 <code>-1</code>。这意味着配置里的 <code>state-idle-ttl-hours: 48</code> 原本没有任何消费方，热状态永不因空闲过期，冷恢复几乎不会触发。<code>TtlAgentStateStore</code> 装饰器补上了这一环：每次读写后续期，让"真正空闲超过 48 小时的会话自动消失"成为可能。</p>
+<p>MySQL 的 <code>turn</code> 表保存每轮真实问答，冷恢复中间件就在热状态缺失时用它重建上下文。</p>
+<h3>关键判据：为什么不能用"context 非空"判断热状态</h3>
+<p>SDK 在进入中间件链之前，已经把本轮提问写进了 context。所以任何中间件看到的 context 至少含一条本轮 USER 消息，"非空即热"恒为真，恢复就永远不会触发。正确判据是"除本轮输入外没有任何历史":</p>
+<pre><i>// ContextRecoveryMiddleware.needsRecovery</i>
+if (state == null || state.getContext() == null || state.getContext().isEmpty()) {
+    return <em>true</em>;                       // 状态还没建立
+}
+return state.getContext().size() == 1
+    &amp;&amp; state.getContext().getFirst().getRole() == MsgRole.USER;  <em>// 只剩本轮提问</em></pre>
+<figure class="box">
+<div class="fig">图 3 &nbsp; / &nbsp; 冷启动恢复决策</div>
+<div class="flow">
+<div class="node dark"><b>每轮 onReasoning</b><small>解析 sessionId；无会话则原样放行。</small></div>
+<div class="arrow">↓</div>
+<div class="node blue"><b>needsRecovery(state)?</b><small>state 为空 / context 为空 / 仅一条本轮 USER → 冷启动。</small></div>
+<div class="arrow">↓</div>
+<div class="fork">
+<div class="piece green"><b>否 · 热状态命中</b><small>绝大多数轮次走这里：零查询、零注入，直接 next。</small></div>
+<div class="piece gold"><b>是 · 冷启动</b><small>查 turn 表最近 N=10 个 SUCCEEDED 轮次（findRecentSucceeded）。</small></div>
+</div>
+<div class="arrow"><span>冷启动分支继续 ↓</span></div>
+<div class="node"><b>倒序取 → 反转成正序 → 按轮重建 USER/ASSISTANT 对</b><small>内容不完整（空问题或空答案）的轮次跳过，避免注入半轮误导模型。</small></div>
+<div class="arrow">↓</div>
+<div class="node blue"><b>applyTokenBudget：从最新轮往旧累加</b><small>超预算即停、整轮丢弃，问答对同进同出；连最新一轮都超预算则完全不注入。</small></div>
+<div class="arrow">↓</div>
+<div class="node green"><b>双写：插到 input.messages 首位 + 写入 state.context</b><small>本轮模型立刻可见，下一轮即为热状态、零数据库查询；TtlAgentStateStore 随即续期。</small></div>
+</div>
+<figcaption>恢复预算优先取 <code>recovery-max-tokens</code>，未配置时回落到压缩的 <code>keep-tokens</code>（默认 8000）。这个口径让"恢复进来的原文"和"压缩后保留的原文"是同一种带宽，且天然小于压缩触发阈值。</figcaption>
+</figure>
+<div class="callout warn"><strong>关键取舍：整轮丢弃，不拆问答对。</strong>一轮问答在消息模型上必须是 USER + ASSISTANT 两条。一旦拍平成列表逐条裁剪，就会留下"有回答没有问题"的半轮，模型会把它当成对某问题的回应而答非所问。代价是每条消息多付少量固定 token 开销，换来语义完整。</div>
+<div class="callout risk"><strong>失败语义：</strong>数据库查询或重建过程中的任何异常，都被捕获后按空上下文继续——恢复是尽力而为，绝不能因为事实源故障阻断正常对话。这一点在故障演练里要专门验证。</div>
+<div class="source">源码定位
+<a target="_blank" rel="noopener" href="../src/main/java/com/ai/agentlearning/memory/ContextRecoveryMiddleware.java">ContextRecoveryMiddleware.onReasoning / needsRecovery / applyTokenBudget</a>
+<a target="_blank" rel="noopener" href="../src/main/java/com/ai/agentlearning/repository/TurnRepository.java">TurnRepository.findRecentSucceeded</a>
+<a target="_blank" rel="noopener" href="../src/main/java/com/ai/agentlearning/config/TtlAgentStateStore.java">TtlAgentStateStore</a></div>
+</section>
+
+<section id="compact">
+<div class="label">05 &nbsp; / &nbsp; 防线二 · 核心</div>
+<h2>长会话怎么变短，还不敢乱改？</h2>
+<p>原文消息不断累积，最终会撑爆模型输入窗口。压缩中间件在每轮推理前调用 SDK 的 <code>ConversationCompactor</code>，把较早的若干轮压成一段摘要，再把结果写回 <code>AgentState.context</code>。因为状态由 RedisAgentStateStore 整体序列化，摘要消息和保留的原文从此落在同一个 key 的同一个 context 数组里。</p>
+<div class="callout warn"><strong>为什么要自己加守卫？</strong>SDK 2.0.4 起，压缩失败时会用 <code>(Summary unavailable)</code> 占位串照常提交，且没有"摘要不比原文短"的判定——直接采用会把坏摘要写进上下文。本组件不 fork、不重写压缩算法，只在提交点前插三道守卫。这是"复用 SDK 能力 + 补上商用级失败语义"的典型做法。</div>
+<h3>三道守卫，逐一说清</h3>
+<div class="gate"><div class="tag g3">G3</div><div><b>熔断前置检查（入口处）</b><p>连续失败已达 <code>max-consecutive-failures=3</code> 时，本会话本轮直接跳过压缩，主对话照常。目的是不让坏会话每轮都白跑一次模型调用。</p></div></div>
+<div class="gate"><div class="tag g1">G1</div><div><b>摘要有效性：存在、非空、非占位串</b><p>在压缩结果里找 name 为 <code>__compaction_summary__</code> 的消息。找不到、正文为空、含 <code>(Summary unavailable)</code> 或 <code>(Summarization failed:</code> 都判为无效，拒绝提交。</p></div></div>
+<div class="gate"><div class="tag g2">G2</div><div><b>收益有效性：压缩后确实收缩</b><p>要求 <code>压缩后 token &lt; 原 token × (1 − min-shrink-ratio)</code>，默认需收缩至少 30%。只测体积收缩，不证明内容准确——这是它的能力边界。</p></div></div>
+<figure class="box">
+<div class="fig">图 4 &nbsp; / &nbsp; 守卫压缩决策流程</div>
+<div class="flow">
+<div class="node dark"><b>onReasoning · 拆出 system 消息</b><small>system 提示不属于可压缩历史；只对对话部分计数。</small></div>
+<div class="arrow">↓</div>
+<div class="node red"><b>G3：已熔断？</b><small>失败计数 ≥ 3 → 跳过压缩，next 原样放行。</small></div>
+<div class="arrow">↓ 否</div>
+<div class="node blue"><b>调 SDK compaction.compactIfNeeded</b><small>异常 → 不提交、计数 +1；未触发（token 未超阈值）→ 不算失败。</small></div>
+<div class="arrow">↓ 有压缩结果</div>
+<div class="gate g1" style="max-width:560px;margin:0 auto"><div class="tag g1">G1</div><div><b>摘要有效？</b><p>no_summary_message / empty_summary / placeholder_summary 任一命中 → 拒绝。</p></div></div>
+<div class="arrow">↓ 通过</div>
+<div class="gate g2" style="max-width:560px;margin:0 auto"><div class="tag g2">G2</div><div><b>收缩达标？</b><p>no_shrink → 拒绝。</p></div></div>
+<div class="arrow">↓ 通过</div>
+<div class="fork">
+<div class="piece green"><b>通过 · 唯一提交点</b><small>clear + addAll 写回 state.context；计数清零；用新 input 放行。</small></div>
+<div class="piece gold"><b>拒绝 · 不写回</b><small>原文完整保留；失败计数 +1；下一轮自动重试。</small></div>
+</div>
+</div>
+<figcaption>压缩触发由 SDK 按 CompactionConfig 判定：trigger-tokens=32000、keep-tokens=8000、triggerMessages 未配置（只按 token 触发）。flushBeforeCompact 与 offloadBeforeCompact 均关闭，因为本分支不做文件式长期记忆。</figcaption>
+</figure>
+<h3>现场演示 · 亲手拨动三道守卫</h3>
+<p>调节下面的参数，看守卫会放行还是拒绝。判定逻辑与源码的 <code>guard()</code> 一致。</p>
+<div class="box">
+<div class="lab">
+<div><label for="original">压缩前对话 token（G2 基准）</label><input type="range" id="original" min="1000" max="40000" step="500" value="20000"></div>
+<div><label for="compacted">压缩后 token</label><input type="range" id="compacted" min="100" max="30000" step="100" value="10000"></div>
+<div><label for="summaryState">G1 · 摘要状态</label><select id="summaryState"><option value="valid">有效摘要</option><option value="empty">空摘要</option><option value="placeholder">SDK 占位串</option><option value="missing">无摘要消息</option></select></div>
+<div><label for="failures">G3 · 当前连续失败次数</label><select id="failures"><option value="0">0 次</option><option value="2">2 次</option><option value="3">3 次（已熔断）</option></select></div>
+</div>
+<div class="gate-result" id="gateResult"></div>
+</div>
+<div class="source">源码定位
+<a target="_blank" rel="noopener" href="../src/main/java/com/ai/agentlearning/memory/GuardedCompactionMiddleware.java">GuardedCompactionMiddleware.onReasoning / guard / sdkCompactionConfig</a></div>
+</section>
+
+<section id="budget">
+<div class="label">06 &nbsp; / &nbsp; 防线三</div>
+<h2>发给模型前，最后一道闸</h2>
+<p>压缩和冷恢复的预算只管"历史那一段"，覆盖不到 system 提示、工具定义和本轮问题。输入准入中间件挂在 <code>onReasoning</code>——这是 SDK 唯一在调用模型前、且已把整包输入组装好的拦截点，计数口径与模型实际收到的输入一致。</p>
+<figure class="box">
+<div class="fig">图 5 &nbsp; / &nbsp; 输入准入决策</div>
+<div class="rail">
+<div class="piece dark"><b>读 max-input-tokens</b><small>未配置 → 完全透传，便于灰度。</small></div>
+<div class="arrow">→</div>
+<div class="piece blue"><b>整包计数</b><small>messages（system+历史+本轮）+ 工具定义估算。</small></div>
+<div class="arrow">→</div>
+<div class="piece gold"><b>total &gt; max ?</b><small>超限 → fail-closed；否则放行。</small></div>
+</div>
+<div class="arrow">↓</div>
+<div class="fork">
+<div class="piece red"><b>超限 · Flux.error</b><small>不调用模型；非流式经 ApiExceptionHandler 映射 413，SSE 转成 error 事件。</small></div>
+<div class="piece green"><b>未超限 · next.apply</b><small>用最终输入调用模型。</small></div>
+</div>
+<figcaption>计数用与 harness 同款的 TokenCounterUtil；工具定义按字符数保守上界估算，宁可高估不低估。用 Flux.error 而非同步抛，是因为 Reactor 链里同步异常可能被包装成 onErrorDropped。</figcaption>
+</figure>
+<p><strong>默认不启用。</strong><code>max-input-tokens</code> 由环境变量 <code>AGENT_MAX_INPUT_TOKENS</code> 提供，留空即关闭准入。上线前要用目标模型校准这个上限，并单独为输出预留空间（模型 <code>max-completion-tokens=1024</code>）。两条出口的失败语义有意不同：<strong>非流式不吞异常</strong>，才能把 token 超限映射成真实 HTTP 413；<strong>SSE 只在出口吞异常</strong>转 error 事件，因为响应头一旦发出就是 200，改不回状态码。</p>
+<div class="source">源码定位
+<a target="_blank" rel="noopener" href="../src/main/java/com/ai/agentlearning/token/InputTokenBudgetMiddleware.java">InputTokenBudgetMiddleware.onReasoning</a>
+<a target="_blank" rel="noopener" href="../src/main/java/com/ai/agentlearning/controller/ApiExceptionHandler.java">ApiExceptionHandler</a></div>
+</section>
+
+<section id="counter">
+<div class="label">07 &nbsp; / &nbsp; 熔断机制</div>
+<h2>失败计数为什么要放 Redis？</h2>
+<p>压缩是有副作用的写操作：摘要调用失败、无收益、返回占位串都要记一次失败，连续失败达到阈值就熔断本会话的自动压缩。计数放 Redis 而不是 JVM 内存，是因为多 Pod 部署下同一会话可能落在不同实例，本地计数会让熔断语义失真——这正是商用级与 demo 级的差别。</p>
+<table>
+<thead><tr><th>操作</th><th>触发条件</th><th>行为</th></tr></thead>
+<tbody>
+<tr><td>increment</td><td>压缩调用异常 / 守卫拒绝</td><td>INCR + 刷新 TTL；返回累加后的值</td></tr>
+<tr><td>get</td><td>每轮压缩入口前置检查</td><td>≥ 阈值则本轮跳过压缩；键不存在或写坏按 0 处理</td></tr>
+<tr><td>reset</td><td>压缩成功提交</td><td>删除计数键，一次成功即证明链路恢复</td></tr>
+</tbody>
+</table>
+<p>TTL 默认 24 小时，覆盖一个熔断冷却窗口，空闲会话到期自动清零，避免一次偶发失败导致永久熔断。计数键：<code class="mono">agent-learning:short-term:compaction:failures:{sessionId}</code>。</p>
+<div class="callout"><strong>降级语义要说透：</strong>Redis 整体不可用时，失败计数读写会退化。当前实现的取舍是——压缩守卫的异常被 <code>onErrorResume</code> 兜住、按不提交处理，主对话链路继续；熔断只是"少压一次"的优化，不能让它变成阻断问答的故障点。</div>
+<div class="source">源码定位
+<a target="_blank" rel="noopener" href="../src/main/java/com/ai/agentlearning/memory/CompactionFailureCounter.java">CompactionFailureCounter.get / increment / reset</a>
+<a target="_blank" rel="noopener" href="../src/main/java/com/ai/agentlearning/memory/MemoryRedisKeys.java">MemoryRedisKeys.compactionFailures</a></div>
+</section>
+
+<section id="storage">
+<div class="label">08 &nbsp; / &nbsp; 数据落点</div>
+<h2>摘要和原文，到底怎么"住在一起"</h2>
+<p>这是本分支与旧方案最根本的区别。摘要不是独立的一行数据库记录，而是 context 数组里的一条消息；原文是数组里的其他消息。RedisAgentStateStore 把整个 AgentState 序列化进一个 key，所以两者天然同生共死、一起过期。</p>
+<div class="keymap">
+<span class="c"># 会话热状态 key（RedisAgentStateStore 拼接，TtlAgentStateStore 续期）</span><br>
+<span class="k">agent-learning:short-term:agent-learning-user/{sessionId}:agent_state</span><br>
+&nbsp;&nbsp;└─ AgentState.context[] &nbsp;<span class="c">← 滑动空闲 TTL 48h，读写命中即续期</span><br>
+&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;<span class="n">[0]</span> Msg(name=<span class="k">__compaction_summary__</span>, role=ASSISTANT) &nbsp;<span class="c">← 压缩摘要</span><br>
+&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;<span class="n">[1]</span> Msg(USER) / <span class="n">[2]</span> Msg(ASSISTANT) &nbsp;<span class="c">← 保留的近期原文</span><br>
+&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;<span class="n">[3..]</span> 更多近期轮次…<br>
+&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;<span class="c">同批还有 :ver 版本键、:_keys 索引键，一并续期</span><br><br>
+<span class="c"># 压缩失败计数（独立键，TTL 24h）</span><br>
+<span class="k">agent-learning:short-term:compaction:failures:{sessionId}</span><br><br>
+<span class="c"># 冷恢复事实源（MySQL · agent_learning 单库）</span><br>
+<span class="k">turn</span>(id, turn_id, session_id, <span class="k">user_id</span>, user_message, answer, status, …)<br>
+&nbsp;&nbsp;&nbsp;&nbsp;<span class="c">只取 status = SUCCEEDED；按自增 id 倒序取最近 N 轮</span><br>
+<span class="k">agent_conversation</span>(session_id, user_id, title, …)<br>
+&nbsp;&nbsp;&nbsp;&nbsp;<span class="c">turn 有外键指向它，写轮次前先 ensureExists</span>
+</div>
+<h3>三条写入路径，各写各的</h3>
+<table>
+<thead><tr><th>路径</th><th>写什么</th><th>谁写</th><th>用途</th></tr></thead>
+<tbody>
+<tr><td>热状态写入</td><td>AgentState（摘要 + 近期原文）</td><td>SDK 自动保存 + 两个中间件的显式写入</td><td>下一轮直接复用的上下文</td></tr>
+<tr><td>TTL 续期</td><td>状态/版本/索引键的过期时间</td><td>TtlAgentStateStore 装饰器</td><td>让空闲会话自动过期，冷恢复得以触发</td></tr>
+<tr><td>事实源写入</td><td>turn 一行 + 必要时 agent_conversation 一行</td><td>ConversationServiceImpl → TurnRepository / SessionRepository</td><td>冷启动恢复、业务问答记录</td></tr>
+</tbody>
+</table>
+<p>落库只发生在 <code>AgentResultEvent</code>（成功最终结果）到来时，失败和取消不发该事件，所以不会把半轮问答写进事实源。落库失败只告警、不打断已生成的回答——代价是冷恢复时会少一轮历史，这是可接受的降级。turn 表的 <code>user_id</code> 是 NOT NULL 且参与 Redis 键空间，必须与 <code>AgentRuntime</code> 传入的 userId 完全一致。</p>
+<h3>TTL 装饰器的几个硬讲究</h3>
+<ul>
+<li><strong>一次 EVAL 续期全部键。</strong>分多次 EXPIRE 会出现"状态键已过期、版本键还在"→ CAS 永久失败。必须先探测 SDK 的真实键布局再拼键名——<code>EXPIRE</code> 对不存在的键是空操作，拼错不报错，缺陷会静默存在。</li>
+<li><strong>只续期真实发生的键。</strong>写入 CAS 成功才续期；读命中才续期（未命中不凭空造键）；<code>exists</code> / <code>delete</code> 不续期。</li>
+<li><strong>续期失败不上抛。</strong>只记指标 <code>agent.memory.state.ttl.refresh.failures</code> + 告警。CAS 已成功时若因续期失败抛异常，会让调用方把成功写入误判为失败并重试，重试拿旧版本必然冲突——把"续期抖动"放大成"写入冲突"。</li>
+</ul>
+<div class="source">源码定位
+<a target="_blank" rel="noopener" href="../src/main/java/com/ai/agentlearning/config/MemoryConfiguration.java">MemoryConfiguration.agentStateStore</a>
+<a target="_blank" rel="noopener" href="../src/main/java/com/ai/agentlearning/config/TtlAgentStateStore.java">TtlAgentStateStore</a>
+<a target="_blank" rel="noopener" href="../src/main/java/com/ai/agentlearning/repository/TurnRepository.java">TurnRepository.insertSucceeded</a>
+<a target="_blank" rel="noopener" href="../src/main/java/com/ai/agentlearning/repository/ConversationSessionRepository.java">ConversationSessionRepository.ensureExists</a></div>
+</section>
+
+<section id="compare">
+<div class="label">09 &nbsp; / &nbsp; 边界澄清</div>
+<h2>最容易混的几组概念</h2>
+<p>团队里几个词经常串台。这里用表格把它们的归属、时机和产物钉死，避免讨论时各说各的。</p>
+<table>
+<thead><tr><th>概念对比</th><th>A</th><th>B</th></tr></thead>
+<tbody>
+<tr><td>压缩摘要 vs 旧方案滚动摘要</td><td><b>本分支：</b>压缩器产出、作为一条 Msg 写回同一个 Redis key，与原文同处 context[]</td><td><b>旧方案：</b>RollingSummary 单独存 MySQL，通过游标控制覆盖进度，原文按消息条数裁剪</td></tr>
+<tr><td>冷恢复 vs 压缩</td><td><b>冷恢复：</b>order=5，热状态缺失时从 turn 表回灌原文，产出的是原文</td><td><b>压缩：</b>order=4，原文过长时把早期轮次换成摘要，产出的是摘要</td></tr>
+<tr><td>TTL 装饰器 vs 冷恢复</td><td><b>TTL 装饰器：</b>让热状态可过期，制造冷启动场景</td><td><b>冷恢复：</b>在冷启动发生后从 MySQL 重建上下文——一个负责"何时消失"，一个负责"消失后怎么办"</td></tr>
+<tr><td>恢复预算 vs 输入准入</td><td><b>恢复预算：</b>只约束从 MySQL 回灌的历史体积</td><td><b>输入准入：</b>约束发给模型的整包输入（含 system、历史、本轮、工具）</td></tr>
+</tbody>
+</table>
+<h3>本阶段不做什么</h3>
+<ul>
+<li>不做文件式长期记忆。<code>flushBeforeCompact</code> / <code>offloadBeforeCompact</code> 关闭，workspace 只是构造压缩器的临时目录，不承载会话状态。</li>
+<li>不做跨会话记忆和历史浏览。不检索用户偏好，也没有 <code>GET /api/sessions</code> 等会话历史接口——刷新页面当前看不到历史对话（与"冷恢复重建上下文"是两个独立问题）。</li>
+<li>不做多租户隔离。当前固定 <code>agent-learning-user</code> 单用户，键空间按 sessionId 隔离。</li>
+<li>不做摘要质量验收。G2 只判断体积收缩，不判断编号、约束等关键事实是否保留。</li>
+<li>不做轮次并发/幂等栅栏。<code>turn_id</code> 当前只写不读，仅满足唯一索引与非空约束；冷恢复游标用自增主键 id。</li>
+</ul>
+</section>
+
+<section id="verify">
+<div class="label">10 &nbsp; / &nbsp; 结论</div>
+<h2>证据到哪，边界到哪</h2>
+<p>当前工作区共 19 个测试用例全绿，并有真实 Redis + MySQL 的端到端证据。下面把可复现的证据和仍需补齐的部分分开列清楚。</p>
+<h3>已验证 / 可复现</h3>
+<table>
+<thead><tr><th>验证目标</th><th>测试 / 依据</th><th>说明</th></tr></thead>
+<tbody>
+<tr><td>Spring 装配</td><td>ApplicationContextTest（1）</td><td>配置绑定、Redis store、各中间件与 Agent 全部可装配</td></tr>
+<tr><td>压缩守卫</td><td>GuardedCompactionMiddlewareTest（5）</td><td>覆盖无摘要消息、空摘要、SDK 占位串、无收益、有效通过</td></tr>
+<tr><td>恢复预算</td><td>ContextRecoveryBudgetTest（4）</td><td>预算充足全留、只留最新一轮、最新轮超限不注入、预算≤0 不限制</td></tr>
+<tr><td>TTL 续期</td><td>TtlAgentStateStoreTest（9，真实 Redis）</td><td>断言续期的键 = SDK 写出的键；故意写错版本后缀会立刻失败，证明断言有效</td></tr>
+<tr><td>冷恢复闭环（E2E）</td><td>会话 TTL-E2E-135140</td><td>把 TTL 压到 2s <b>自然过期</b>（不人工删 key），第 3 轮答出"你叫李雷，北京人，在字节做后端开发"，日志 <code>restoredMsgs=4 droppedMsgs=0</code></td></tr>
+</tbody>
+</table>
+<div class="callout"><strong>这条 E2E 是关键证据。</strong>它证明的不是"程序能跑"，而是完整闭环：热状态因 TTL 自然消失 → 冷恢复中间件被真实触发 → 从 turn 表按问答对重建 → 模型据此答出跨轮事实。这正是 TTL 装饰器修复带来的场景，修复前热状态 TTL 恒为 -1，这条路径几乎不会发生。</div>
+<h3>上线前仍需补齐（商用级要求）</h3>
+<ul>
+<li><strong>多实例 E2E。</strong>起 2~3 个实例共享 Redis/DB，验证冷恢复、压缩提交、失败计数与 TTL 续期在同会话跨实例时语义一致，以及某实例故障时的降级。单实例测试不算通过。</li>
+<li><strong>真实用户隔离。</strong>从可信认证上下文取 userId，验证跨用户读取、重试和缓存隔离。固定用户只适合讲解。</li>
+<li><strong>摘要质量验收。</strong>用脱敏样本测编号、价格、约束和更正信息的保留率，覆盖摘要失败与预算不足路径。G2 的收缩率不能替代质量验收。</li>
+<li><strong>可观测性出口。</strong>actuator 目前只暴露 health，TTL 续期失败等新增指标没有 HTTP 出口，需配 <code>management.endpoints.web.exposure</code> 才能查。</li>
+<li><strong>会话历史能力与容量演练。</strong>补 <code>GET /api/sessions</code> 等历史接口；按目标模型校准 token 误差，测长会话首字延迟、摘要成本，并演练 Redis 驱逐、MySQL 故障、压缩熔断与恢复。</li>
+</ul>
+<div class="callout"><strong>一句话收尾：</strong>这套实现的价值不在"能把对话压短"，而在于每一步都定义了"失败时怎么办"——守卫拒绝就不写回、恢复失败就空上下文放行、输入超限就 fail-closed、热状态会过期且过期后能重建、计数放 Redis 保证多实例语义一致。把这些降级路径讲清楚，才算把能力交付给团队。</div>
+<h3>留三道题给团队讨论</h3>
+<details><summary>压缩守卫拒绝了，本轮模型还能看到完整历史吗？</summary><p>能。守卫拒绝时只跳过写回，input 用原始 messages 放行，原文完整保留。失败计数 +1，下一轮自动重试压缩。</p></details>
+<details><summary>冷恢复把历史写进了 state.context，下一轮 SDK 自动保存会不会再写一遍？</summary><p>恢复的双写是刻意的：插入 input 让本轮可见，写入 state.context 让下一轮命中热状态、零数据库查询。两条写入最终都由 RedisAgentStateStore 落到同一个 key，语义一致。</p></details>
+<details><summary>为什么必须先做 TTL 装饰器，冷恢复才"有意义"？</summary><p>SDK 的 RedisAgentStateStore 写入从不设过期，热状态 TTL 恒为 -1，几乎不会自然消失，冷恢复就永远走不到。TtlAgentStateStore 让空闲会话可过期，冷恢复才有真实触发场景；E2E 会话 TTL-E2E-135140 就是用 2s 自然过期验证的这条闭环。</p></details>
+<footer class="between note"><span>agent-learning · 86e47c5 + 工作区改造 · 2026-12-14</span><a href="#top">回到开头 ↑</a></footer>
+<p class="note">流程图与演示可离线使用。源码链接按工作区 <code>com.ai</code> 路径相对定位；提交 <code>86e47c5</code> 中包名为 <code>com.example.agentlearning</code>、事实源表为自建 <code>conversation_turn</code>，两版核心机制一致。单独转发 HTML 时可按类名和方法名在 IDE 中查找。</p>
+</section>
+
+</main></div>
+<script>
+const byId = id => document.getElementById(id);
+function calcGuards(){
+  const original = +byId('original').value;
+  const compacted = +byId('compacted').value;
+  const state = byId('summaryState').value;
+  const failures = +byId('failures').value;
+  const minAllowed = Math.ceil(original * 0.7);
+  const rows = [];
+  const g3ok = failures < 3;
+  rows.push(['G3 · 熔断前置', g3ok, g3ok ? '失败 '+failures+' < 3，进入压缩' : '已达 3 次，跳过压缩、主链继续']);
+  let g1ok = state === 'valid';
+  let g1reason = {'valid':'摘要存在且非空、非占位串','empty':'empty_summary · 空摘要','placeholder':'placeholder_summary · SDK 占位串','missing':'no_summary_message · 无摘要消息'}[state];
+  rows.push(['G1 · 摘要有效', g1ok, g1reason]);
+  const g2ok = compacted < minAllowed;
+  rows.push(['G2 · 收益达标', g2ok, '压后 '+compacted+' vs 门槛 '+minAllowed+'（原 '+original+' × 70%）'+(g2ok?' · 收缩达标':' · no_shrink')]);
+  const allPass = g3ok && g1ok && g2ok;
+  const box = byId('gateResult');
+  box.innerHTML = rows.map(r =>
+    '<div class="row"><span>'+r[0]+' &nbsp;<small style="color:var(--muted)">'+r[2]+'</small></span>'+
+    '<span class="pill '+(r[1]?'ok':'no')+'">'+(r[1]?'通过':'未过')+'</span></div>').join('') +
+    '<div class="verdict '+(allPass?'':'reject')+'">'+
+      (allPass ? '三道守卫全过 → 写回 state.context，摘要与原文同 key，计数清零' :
+       !g3ok ? '熔断中 → 本轮不压缩、不写回，原文与计数都不变' :
+       '守卫拒绝 → 不写回、原文完整保留，失败计数 +1，下一轮重试')+'</div>';
+}
+['original','compacted','summaryState','failures'].forEach(id=>{
+  byId(id).addEventListener('input',calcGuards);
+  byId(id).addEventListener('change',calcGuards);
+});
+calcGuards();
+const links=[...document.querySelectorAll('nav a')];
+function updateScroll(){
+  const max=document.documentElement.scrollHeight-innerHeight;
+  byId('progress').style.width=(max>0?scrollY/max*100:0)+'%';
+  const current=links.filter(a=>document.querySelector(a.hash).getBoundingClientRect().top<145).pop()||links[0];
+  links.forEach(a=>a.classList.toggle('active',a===current));
+}
+addEventListener('scroll',updateScroll,{passive:true});addEventListener('resize',updateScroll);updateScroll();
+</script>
+</body>
+</html>

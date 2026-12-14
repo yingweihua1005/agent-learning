@@ -1,0 +1,546 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>长期记忆方案对比 · ai-cs-platform vs customer-service-agent · 2026-12-12</title>
+<style>
+  :root{
+    --bg:#f5f6f8; --card:#ffffff; --ink:#1f2430; --sub:#565d6b; --line:#e4e7ec;
+    --blue-bg:#E6F1FB; --blue-line:#185FA5; --blue-ink:#0C447C;
+    --teal-bg:#E1F5EE; --teal-line:#0F6E56; --teal-ink:#085041;
+    --amber-bg:#FAEEDA; --amber-line:#854F0B; --amber-ink:#633806;
+    --red-bg:#FBE9E7; --red-line:#A32D2D; --red-ink:#791F1F;
+    --grey-bg:#F2F3F5;
+  }
+  *{box-sizing:border-box;}
+  body{margin:0;background:#f5f6f8;color:#1f2430;
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;
+    line-height:1.72;font-size:15px;}
+  .wrap{max-width:1120px;margin:0 auto;padding:36px 26px 80px;}
+  h1{font-size:28px;line-height:1.3;margin:0 0 8px;color:#0C447C;}
+  h2{font-size:21px;margin:44px 0 14px;padding-left:12px;border-left:4px solid #185FA5;color:#0C447C;}
+  h3{font-size:16px;margin:26px 0 10px;color:#085041;}
+  p{margin:10px 0;}
+  .meta{color:#565d6b;font-size:13px;margin-bottom:26px;}
+  .card{background:#ffffff;border:1px solid #e4e7ec;border-radius:12px;padding:20px 22px;margin:16px 0;
+    box-shadow:0 1px 2px rgba(16,24,40,.03);}
+  .lead{background:#E6F1FB;border:1px solid #185FA5;border-radius:12px;padding:18px 22px;margin:18px 0;}
+  .lead b{color:#0C447C;}
+  .winner{background:#E1F5EE;border:1px solid #0F6E56;border-radius:12px;padding:18px 22px;margin:18px 0;}
+  .winner b{color:#085041;}
+  table{width:100%;border-collapse:collapse;margin:14px 0;font-size:13.3px;background:#ffffff;}
+  th,td{border:1px solid #e4e7ec;padding:9px 11px;text-align:left;vertical-align:top;}
+  th{background:#E6F1FB;color:#0C447C;font-weight:600;}
+  tr:nth-child(even) td{background:#fafbfc;}
+  .row-a td:first-child{background:#f4f8fc;}
+  .vs-h-a{background:#E6F1FB !important;color:#0C447C !important;}
+  .vs-h-b{background:#E1F5EE !important;color:#085041 !important;}
+  code{background:#F2F3F5;border:1px solid #e4e7ec;border-radius:5px;padding:1px 5px;font-size:12.3px;
+    font-family:"SF Mono",Menlo,Consolas,monospace;color:#0C447C;}
+  .tag{display:inline-block;border-radius:20px;padding:2px 10px;font-size:12px;font-weight:600;margin:2px 3px 2px 0;}
+  .t-blue{background:#E6F1FB;color:#0C447C;}
+  .t-teal{background:#E1F5EE;color:#085041;}
+  .t-amber{background:#FAEEDA;color:#633806;}
+  .t-red{background:#FBE9E7;color:#791F1F;}
+  .t-grey{background:#F2F3F5;color:#565d6b;}
+  .callout{border-radius:10px;padding:14px 18px;margin:14px 0;border:1px solid;}
+  .c-blue{background:#E6F1FB;border-color:#185FA5;}
+  .c-teal{background:#E1F5EE;border-color:#0F6E56;}
+  .c-amber{background:#FAEEDA;border-color:#854F0B;}
+  .c-red{background:#FBE9E7;border-color:#A32D2D;}
+  .callout .h{font-weight:700;margin-bottom:4px;}
+  .c-blue .h{color:#0C447C;} .c-teal .h{color:#085041;}
+  .c-amber .h{color:#633806;} .c-red .h{color:#791F1F;}
+  ul,ol{margin:8px 0 8px 4px;padding-left:22px;}
+  li{margin:5px 0;}
+  .path{font-family:"SF Mono",Menlo,Consolas,monospace;font-size:12px;color:#565d6b;}
+  .yes{color:#0F6E56;font-weight:700;} .no{color:#A32D2D;font-weight:700;} .part{color:#854F0B;font-weight:700;}
+  .score{font-size:13px;color:#565d6b;}
+  .grid2{display:grid;grid-template-columns:1fr 1fr;gap:16px;}
+  @media(max-width:760px){.grid2{grid-template-columns:1fr;}}
+  svg text{font-family:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;}
+  .foot{margin-top:50px;padding-top:18px;border-top:1px solid #e4e7ec;color:#565d6b;font-size:12.5px;}
+  .legend{font-size:12px;color:#565d6b;margin:6px 0 0;}
+  .rank{font-size:22px;font-weight:700;}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <h1>长期记忆方案对比：ai-cs-platform vs customer-service-agent</h1>
+  <div class="meta">调研日期 2026-12-12　·　范围：仅分析，未改动任何实现代码　·　评价口径：商用级 / 工业级 / 主流成熟，不因量级降级</div>
+
+  <div class="winner">
+    <b>选型结论（先给答案）：</b>按商用级综合标准，<b>ai-cs-platform 的长期记忆方案更优</b>——它用真正的向量语义检索（ES kNN）取代了候选硬上限，写路径有「事实源优先 + 补偿 + 分布式锁」的可恢复闭环，蒸馏有完整状态机与退避重试，关键依赖缺失时 fail-fast 而非静默降级，多实例原生存共享状态。customer-service-agent 胜在<b>简单、零外部向量基建、用户拥有完整删除权、跨会话摘要直接注入</b>，但召回精度天花板与工程韧性明显低一档。两者不是"谁错了"，而是同一诉求在<b>不同约束与不同投入</b>下的产物。<b>补短建议见第 6 节。</b>
+  </div>
+
+  <h2>0. 阅读导航</h2>
+  <div class="card">
+    <ol>
+      <li>ai-cs-platform 的实现方案还原（第 1~4 节：架构 / 写入 / 召回 / 治理）</li>
+      <li>两方案的相同点（第 5 节）</li>
+      <li>两方案的不同点（第 6 节，大对比表）</li>
+      <li>哪种更优 + 取长补短建议（第 7 节）</li>
+      <li>面向万师傅类商用 agent 的 10 分制评分与选型建议（第 8 节）</li>
+      <li>代码 / 类清单（第 9 节）</li>
+      <li><b>代码更新后的重新复核与结论修正（第 10 节，最新）</b>：两处缺陷修复 + <b>10.4 按最新情况重打分并修正选型结论</b></li>
+    </ol>
+    <p style="margin:10px 0 0;color:#791F1F"><b>注意</b>：第 1~9 节基于修复前代码（HEAD 43d8c59），其中第 8 节评分按"设计意图"给分、偏高。<b>请以第 10.4 节为最终结论</b>——它按最新代码统一用"实现正确性"重新打分（ai-cs 由 8.7 校准为 <b>8.6</b>），并修正了选型表述。</p>
+  </div>
+
+  <h2>1. ai-cs-platform 长期记忆：整体架构</h2>
+  <p>这是一套<b>「MySQL 事实源 + ES 派生向量索引 + Redis 协调」的三层存储</b>方案。M2（长期记忆）与 M3（会话蒸馏）两期实现，均已落地并提交（提交 <code>72875d7</code> / <code>6136005</code>），有真实 E2E 报告。注：设计文档标注"待确认"是文档版本状态，代码实际已实现。</p>
+
+  <div class="card">
+  <svg viewBox="0 0 1000 360" width="100%" role="img" aria-label="ai-cs-platform 三层记忆架构">
+    <defs>
+      <marker id="arA" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto">
+        <path d="M0,0 L0,6 L9,3 z" fill="#185FA5"/>
+      </marker>
+      <marker id="arB" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto">
+        <path d="M0,0 L0,6 L9,3 z" fill="#0F6E56"/>
+      </marker>
+    </defs>
+    <text x="16" y="24" font-size="13" font-weight="700" fill="#0C447C">写路径（两条来源 → 同一出口）</text>
+
+    <rect x="16" y="40" width="180" height="50" rx="9" fill="#E6F1FB" stroke="#185FA5" stroke-width="1.4"/>
+    <text x="106" y="61" text-anchor="middle" font-size="12" font-weight="700" fill="#0C447C">memory_save 工具</text>
+    <text x="106" y="78" text-anchor="middle" font-size="10" fill="#565d6b">模型自主 · source=MANUAL</text>
+
+    <rect x="16" y="102" width="180" height="50" rx="9" fill="#FAEEDA" stroke="#854F0B" stroke-width="1.4"/>
+    <text x="106" y="123" text-anchor="middle" font-size="12" font-weight="700" fill="#633806">M3 会话蒸馏</text>
+    <text x="106" y="140" text-anchor="middle" font-size="10" fill="#565d6b">定时任务 · source=DISTILL</text>
+
+    <rect x="236" y="66" width="190" height="60" rx="9" fill="#E1F5EE" stroke="#0F6E56" stroke-width="1.4"/>
+    <text x="331" y="88" text-anchor="middle" font-size="12" font-weight="700" fill="#085041">PII 正则硬拒写</text>
+    <text x="331" y="106" text-anchor="middle" font-size="10" fill="#565d6b">手机/身份证/订单号/金额</text>
+
+    <rect x="466" y="66" width="200" height="60" rx="9" fill="#E1F5EE" stroke="#0F6E56" stroke-width="1.4"/>
+    <text x="566" y="88" text-anchor="middle" font-size="12" font-weight="700" fill="#085041">MySQL long_term_memory</text>
+    <text x="566" y="106" text-anchor="middle" font-size="10" fill="#565d6b">事实源 · INSERT PENDING</text>
+
+    <rect x="706" y="66" width="278" height="60" rx="9" fill="#E6F1FB" stroke="#185FA5" stroke-width="1.4"/>
+    <text x="845" y="88" text-anchor="middle" font-size="12" font-weight="700" fill="#0C447C">embed → ES upsert → DONE</text>
+    <text x="845" y="106" text-anchor="middle" font-size="10" fill="#565d6b">_id=memory_id 幂等 · 失败留 PENDING</text>
+
+    <line x1="196" y1="65" x2="232" y2="88" stroke="#0F6E56" stroke-width="1.8" marker-end="url(#arB)"/>
+    <line x1="196" y1="127" x2="232" y2="104" stroke="#0F6E56" stroke-width="1.8" marker-end="url(#arB)"/>
+    <line x1="426" y1="96" x2="462" y2="96" stroke="#0F6E56" stroke-width="2" marker-end="url(#arB)"/>
+    <line x1="666" y1="96" x2="702" y2="96" stroke="#0F6E56" stroke-width="2" marker-end="url(#arB)"/>
+
+    <text x="16" y="168" font-size="13" font-weight="700" fill="#085041">读路径（每轮自动，中间件 order=3）</text>
+    <rect x="16" y="184" width="150" height="52" rx="9" fill="#E6F1FB" stroke="#185FA5" stroke-width="1.4"/>
+    <text x="91" y="206" text-anchor="middle" font-size="12" font-weight="700" fill="#0C447C">用户消息</text>
+    <text x="91" y="223" text-anchor="middle" font-size="10" fill="#565d6b">unwrap &lt;user_input&gt;</text>
+    <rect x="206" y="184" width="150" height="52" rx="9" fill="#E6F1FB" stroke="#185FA5" stroke-width="1.4"/>
+    <text x="281" y="206" text-anchor="middle" font-size="12" font-weight="700" fill="#0C447C">embed(query)</text>
+    <text x="281" y="223" text-anchor="middle" font-size="10" fill="#565d6b">同模型·1536 维</text>
+    <rect x="396" y="184" width="210" height="52" rx="9" fill="#E1F5EE" stroke="#0F6E56" stroke-width="1.4"/>
+    <text x="501" y="206" text-anchor="middle" font-size="12" font-weight="700" fill="#085041">ES kNN topK=5</text>
+    <text x="501" y="223" text-anchor="middle" font-size="10" fill="#565d6b">filter: 租户/用户/ACTIVE/未过期</text>
+    <rect x="646" y="184" width="160" height="52" rx="9" fill="#E1F5EE" stroke="#0F6E56" stroke-width="1.4"/>
+    <text x="726" y="206" text-anchor="middle" font-size="12" font-weight="700" fill="#085041">getByIds(MySQL)</text>
+    <text x="726" y="223" text-anchor="middle" font-size="10" fill="#565d6b">取正文</text>
+    <rect x="846" y="184" width="138" height="52" rx="9" fill="#FAEEDA" stroke="#854F0B" stroke-width="1.4"/>
+    <text x="915" y="206" text-anchor="middle" font-size="12" font-weight="700" fill="#633806">注入 synthetic 消息</text>
+    <text x="915" y="223" text-anchor="middle" font-size="10" fill="#565d6b">&lt;long_term_memory&gt;</text>
+    <line x1="166" y1="210" x2="202" y2="210" stroke="#185FA5" stroke-width="2" marker-end="url(#arA)"/>
+    <line x1="356" y1="210" x2="392" y2="210" stroke="#185FA5" stroke-width="2" marker-end="url(#arA)"/>
+    <line x1="606" y1="210" x2="642" y2="210" stroke="#185FA5" stroke-width="2" marker-end="url(#arA)"/>
+    <line x1="806" y1="210" x2="842" y2="210" stroke="#185FA5" stroke-width="2" marker-end="url(#arA)"/>
+
+    <rect x="16" y="262" width="968" height="80" rx="10" fill="#F2F3F5" stroke="#565d6b" stroke-width="1.2"/>
+    <text x="30" y="284" font-size="12" font-weight="700" fill="#1f2430">Redis 协调层（多实例）</text>
+    <text x="30" y="305" font-size="11.5" fill="#565d6b">① 补偿锁 aics:memory:compensation:lock　② 蒸馏锁 aics:session:distillation:lock　③ 召回命中键 aics:memory:recalled:{user}:{session}（5min TTL，读后即删）</text>
+    <text x="30" y="326" font-size="11.5" fill="#565d6b">两把扫描锁均 SET NX PX + UUID token + Lua 校验释放 → 多 Pod 单执行；命中键跨线程传递本轮召回 id，落 turn.recalled_memory_ids 供界面标注。</text>
+  </svg>
+  <p class="score">证据：<span class="path">service/LongTermMemoryService.java:67,124</span>、<span class="path">memory/EsLtmStore.java:search</span>、<span class="path">memory/MemoryRecallMiddleware.java:onReasoning</span>、<span class="path">memory/MemoryCompensationJob.java:run</span>。</p>
+  </div>
+
+  <h2>2. 写入链路：两条来源汇合到同一出口</h2>
+  <div class="callout c-teal">
+    <div class="h">对比表 A｜两条写入路径</div>
+    <table>
+      <thead><tr><th style="width:120px">维度</th><th>路径 A：memory_save 工具（M2）</th><th>路径 B：会话蒸馏（M3）</th></tr></thead>
+      <tbody>
+        <tr><td>触发方</td><td>模型在对话中自主判断提炼</td><td>系统定时扫描 / 显式关闭 API</td></tr>
+        <tr><td>source</td><td><code>MANUAL</code></td><td><code>DISTILL</code></td></tr>
+        <tr><td>时机</td><td>对话中逐条，同步于模型决策</td><td>会话关闭后整段回顾一次，完全异步</td></tr>
+        <tr><td>幂等键</td><td>无（每条独立写）</td><td><code>uk(session_id)</code>，同会话只产一份摘要</td></tr>
+        <tr><td>漏记风险</td><td>有（真实 E2E 出现过模型脱敏后漏写）</td><td>无（确定性扫描兜底）</td></tr>
+        <tr><td>共同出口</td><td colspan="2"><code>LongTermMemoryService.save(tenantId,userId,content,source,sourceTurnId)</code> → PII 正则过滤 → MySQL PENDING → embed → ES upsert → DONE。source 仅用于审计，写链路/PII/向量化/补偿<b>完全共用</b>，不新建基建。</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h3>2.1 写路径的韧性设计（这是它最强的部分）</h3>
+  <ul>
+    <li><b>事实源优先</b>：先落 MySQL（PENDING）再 embed——ES 挂了绝不回滚 MySQL，记忆不丢，留 PENDING 由补偿任务重试。<span class="path">LongTermMemoryService.doSave()</span></li>
+    <li><b>补偿任务</b>：<code>MemoryCompensationJob</code> 每 30s 扫 PENDING/FAILED 行重推 embed+ES，Redis 分布式锁多 Pod 单执行，超限置 FAILED 等下窗口。<span class="path">MemoryCompensationJob.java:run</span></li>
+    <li><b> Identity 快照</b>：ThreadLocal 的 TenantContext 在 AgentScope boundedElastic / 调度线程不传播——所有写方法显式 <code>TenantContext.set(tenant,user)</code> + finally clear，否则租户拦截器给 UPDATE 加 NULL 条件静默影响 0 行。这是 E2E 才暴露、已修复的真实坑。</li>
+  </ul>
+
+  <h3>2.2 M3 会话蒸馏状态机</h3>
+  <p>触发与计算解耦：显式关闭 API / 空闲扫描都只置 <code>session.status=CLOSED</code>，蒸馏统一由 <code>SessionDistillationJob</code> 异步消费。空闲基准用<b>该会话最新 turn 的 created_at</b>（不是 session.updated_at——后者只在建会话时写，会误关活跃会话，这是实现期修正的 D-M3-10）。</p>
+  <div class="card" style="background:#F2F3F5;">
+<pre style="margin:0;font-size:12.3px;color:#1f2430;font-family:'SF Mono',Menlo,Consolas,monospace;">CLOSED → [占位 INSERT session_summary: DISTILL_PENDING] → 取 SUCCEEDED turns（按 token 预算截最近 N 轮）
+       → callSmall(JSON) → Jackson 强校验 → PII 双保险（summary 命中判失败 / 单条 memory 命中丢弃）
+       → 逐条 save(DISTILL) → 置 DISTILL_DONE（写 summary_json）
+失败 → retry_count+1 → 退避 1s/5s/15s → 超限 DISTILL_FAILED → 冷却 1h 后重新入列（可续跑，非永久终态）</pre>
+  </div>
+  <p class="score">证据：<span class="path">service/SessionDistillationService.java:distill / markFailed / createPlaceholder / buildTranscript</span>、<span class="path">memory/SessionDistillationJob.java:run</span>。</p>
+
+  <h2>3. 召回链路：真向量语义检索</h2>
+  <p>每轮 <code>MemoryRecallMiddleware.onReasoning()</code>（order=3，在压缩守卫之后）：取最后一条 USER 消息 → 去 <code>&lt;user_input&gt;</code> 标签 → embed（与写库<b>同一模型</b>保证向量空间一致）→ ES kNN topK=5，四类过滤全部下推 ES（租户/用户/ACTIVE/未过期，避免后置过滤挤占 topK）→ 回 MySQL 取正文 → 渲染成 <code>&lt;long_term_memory&gt;</code> synthetic USER 消息注入。</p>
+  <div class="callout c-blue">
+    <div class="h">降级语义：启动 fail-fast，运行 fail-soft</div>
+    <ul style="margin:4px 0">
+      <li><b>启动期</b>：ES ping + 索引 bootstrap + embedding 真实探活（3 次重试），任一不可达<b>拒绝启动</b>——绝不静默变成"看起来有记忆实际没有"的状态。<span class="path">config/StartupConfigValidator.java:166-167</span></li>
+      <li><b>运行期</b>：embed / ES / DB 任一失败 → 本轮不注入、对话照常 SUCCEEDED，WARN + Micrometer 指标，记忆子系统故障不传染主对话。<span class="path">MemoryRecallMiddleware.java catch 块</span></li>
+    </ul>
+  </div>
+  <p><b>E2E 实证</b>（test-report-m2.md）：存「藏青色」→ 新会话问「我上次说喜欢什么颜色」（无"藏青"字样）→ 答「你上次说最喜欢藏青色」，<code>recalled_memory_ids=[1]</code>——语义跨字面命中成立；另验证过期/停用不注入、写路径补偿、故障降级、跨 7070/7071 实例召回一致。</p>
+
+  <h2>4. 治理、可观测与表结构</h2>
+  <div class="grid2">
+    <div class="card">
+      <h3 style="margin-top:0">数据模型</h3>
+      <ul>
+        <li><code>long_term_memory</code>：V1 建表 + V2 补 embedding_status/model/source_turn_id + idx；content≤1024，source=MANUAL/DISTILL，status=ACTIVE/INACTIVE，expires_at 逻辑过期。</li>
+        <li><code>session_summary</code>：V1 建表（uk session_id）+ V3 补 user_id/status/retry_count/last_error + idx_ss_status。</li>
+        <li><code>turn.recalled_memory_ids</code>：V2 加列，JSON 数组字符串。</li>
+        <li>ES <code>aics-ltm-v1</code>：dense_vector(1536, cosine)，代码侧幂等 bootstrap，非 Flyway。</li>
+      </ul>
+    </div>
+    <div class="card">
+      <h3 style="margin-top:0">治理与安全</h3>
+      <ul>
+        <li>PII 正则事实源 <code>PiiPatterns</code>：拒写集（手机/身份证/订单号/金额）与输出打码集分离，记忆拒写更严。</li>
+        <li>越权防线：工具签名<b>不含</b> tenant/user 参数，身份从 RuntimeContext 取，模型无法伪造。</li>
+        <li>查看只读 <code>GET /api/memory</code>：身份一律取登录态 TenantContext，请求参数无身份字段；MyBatis-Plus 行级租户过滤双保险。</li>
+        <li>关闭 SDK 原生 <code>disableMemoryTools()/disableMemoryHooks()</code>，但保留 filesystem 通道。</li>
+      </ul>
+    </div>
+    <div class="card">
+      <h3 style="margin-top:0">可观测（粒度到"本轮用了哪条"）</h3>
+      <ul>
+        <li>召回命中 id 经 Redis 短 TTL 键 → <code>turn.recalled_memory_ids</code> 落库 → <code>GET /api/memory?sessionId</code> JOIN 标注每条记忆本轮是否命中。</li>
+        <li>Micrometer：aics.memory.write.rejected/success、embedding.ok/fail、compensation.scanned/compensated、distillation.scanned/closed/distilled/memories_written/failed/rejected_pii、retrieval 等。</li>
+        <li>真实浏览器验证发现并修复了面板 500（getOne + 租户改写致 LIMIT 失效）。</li>
+      </ul>
+    </div>
+    <div class="card">
+      <h3 style="margin-top:0">配置（application.yml + AiCsProperties）</h3>
+      <ul>
+        <li>Embedding：text-embedding-3-small / 1536 维 / 走主网关代理，端点+密钥 fail-fast。</li>
+        <li><code>ai.cs.memory.*</code>：topK=5、embedding-timeout=5000、compensation-interval=30000、batch=100、max-retries=3、enabled=true。</li>
+        <li><code>ai.cs.distillation.*</code>：idle-timeout=600000、scan-interval=60000、batch=20、max-input-tokens=8000、max-memories=3、max-retries=3、退避 1s/5s/15s、冷却 1h。</li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="callout c-amber">
+    <div class="h">易混概念（该工程已显式澄清，值得保留）</div>
+    <p style="margin:4px 0"><b>会话蒸馏 ≠ 压缩摘要</b>：三道守卫（G1 摘要非空非占位 / G2 收缩率≥30% / G3 连续失败<3）属<b>短期记忆</b>的 <code>GuardedCompactionMiddleware</code>，作用于压缩（对话中、token 超限、原文被替换）；会话蒸馏属<b>长期记忆</b>，会话结束后只读提取，原文不改写，二者独立、不复用。<b>会话蒸馏产出摘要目前只落库、不注入下一会话</b>（消费方留后续阶段）。<span class="path">design-m3-session-distillation.md §2.2/2.3</span></p>
+  </div>
+
+  <h2>5. 两方案的相同点</h2>
+  <table>
+    <thead><tr><th style="width:170px">维度</th><th>共同做法</th></tr></thead>
+    <tbody>
+      <tr><td>整体范式</td><td>都是<b>自研分层记忆</b>，显式 <code>disableMemoryTools()+disableMemoryHooks()</code> 关掉框架原生文件记忆，长期记忆只走平台自建事实源，避免双轨矛盾。</td></tr>
+      <tr><td>事实源</td><td>MySQL 为<b>唯一可信事实源</b>，按 user 维度隔离，均在多租户改造中加 tenant_id 行级过滤。</td></tr>
+      <tr><td>写入来源</td><td>都是<b>两条路径</b>：用户/模型主动写 + 会话蒸馏自动沉淀； distillation/AGENT 来源都用独立字段标注以便审计。</td></tr>
+      <tr><td>会话蒸馏</td><td>会话关闭后<b>异步</b>用真实 LLM 从对话抽 0~3 条稳定事实，prompt 排除 PII / 一次性业务数据，每会话至多一份（唯一键幂等）。</td></tr>
+      <tr><td>过期与删除</td><td>都有 <code>expires_at</code> TTL 字段，查询/召回时按未过期过滤；都用 status 字段做逻辑状态管理。</td></tr>
+      <tr><td>注入方式</td><td>都把记忆<b>拼进 prompt</b>（一个 synthetic USER 消息，一个 joiner 文本段），并声明"仅供个性化参考 / 非权威业务数据"。</td></tr>
+      <tr><td>降级哲学</td><td>记忆是增强不是阻断：记忆子系统故障<b>不影响主对话</b>，失败只记日志/指标，绝不让用户对话失败。</td></tr>
+      <tr><td>多实例</td><td>共享状态一律进共享存储（MySQL），无进程内全局状态；蒸馏/扫描类定时副作用都做了幂等或锁保护。</td></tr>
+      <tr><td>PII 治理</td><td>都有代码侧 PII 防线 + prompt 约束双保险，拒绝把手机号等敏感信息写进长期记忆。</td></tr>
+      <tr><td>可观测</td><td>都有"本轮注入了哪些记忆"的诊断能力（一个落 turn 表 + 界面标注，一个落诊断面板 MemoryRound）。</td></tr>
+    </tbody>
+  </table>
+
+  <h2>6. 两方案的不同点</h2>
+  <div class="callout c-blue">
+    <div class="h">大对比表（<span class="vs-h-a">左：ai-cs-platform</span> vs <span class="vs-h-b">右：customer-service-agent</span>）</div>
+    <table>
+      <thead><tr><th style="width:130px">维度</th><th class="vs-h-a">ai-cs-platform</th><th class="vs-h-b">customer-service-agent</th></tr></thead>
+      <tbody>
+        <tr class="row-a"><td><b>召回机制</b></td><td><span class="yes">真向量语义检索</span>：embed + ES kNN topK=5，四类过滤下推 ES。语义跨字面命中已 E2E 验证。</td><td>本地 bge-reranker CrossEncoder 对候选成对精排 + CJK 2-gram 关键词兜底；<b>候选硬上限 200</b>，超出的永不召回。</td></tr>
+        <tr class="row-a"><td><b>向量基建</b></td><td>ES 8.x dense_vector(1536, cosine) 派生索引，embedding 走主网关 text-embedding-3-small（有 API 成本与网络依赖）。</td><td><span class="part">无向量库</span>：本地 sidecar reranker（127.0.0.1:18510），零 API 成本，但每 Pod 需自带模型服务。</td></tr>
+        <tr class="row-a"><td><b>注入位置</b></td><td>每轮中间件 <code>onReasoning</code>（order=3）追加 synthetic USER 消息到 messages。</td><td>每轮在 <code>buildUserPayload()</code> 里同步拼进 joiner 文本，与 RAG/会话摘要一起组装。</td></tr>
+        <tr><td><b>召回延迟</b></td><td>embed + ES kNN，本地 ES 毫秒级；命中键经 Redis 跨线程传递。</td><td>RERANK 超时 3s / LLM 1.5s <b>计入单轮延迟</b>（同步主链路），有诊断节点单独计量但无异步化。</td></tr>
+        <tr class="row-a"><td><b>写路径韧性</b></td><td><span class="yes">事实源优先 + 补偿任务 + Redis 锁</span>：MySQL PENDING → embed → ES，失败留 PENDING 由补偿重推，记忆不丢、最终一致。</td><td>直接落 MySQL 即可注入（无向量化环节，故不需要补偿）；删除用 status 置废防异步蒸馏复活。</td></tr>
+        <tr class="row-a"><td><b>依赖缺失行为</b></td><td><span class="yes">fail-fast</span>：启动探活 ES + embedding，任一不可达拒绝启动，不静默降级成"假记忆"。</td><td>RERANK 不可用静默降级 KEYWORD（配置默认 KEYWORD，运行态 RERANK），可能退化为关键词质量而不显式告警。</td></tr>
+        <tr><td><b>蒸馏状态机</b></td><td><span class="yes">完整</span>：DISTILL_PENDING/DONE/FAILED + retry_count + 退避 1/5/15s + 冷却 1h 可续跑 + last_error。</td><td><span class="part">尽力而为</span>：失败只记指标 <code>cs.memory.distill.total{FAIL}</code>，无重试状态机；兜底原文跳过抽取。</td></tr>
+        <tr><td><b>蒸馏触发</b></td><td>空闲超时扫描（10min，用最新 turn.created_at）+ 显式关闭 API；<b>触发与计算解耦</b>，统一异步任务消费。</td><td>会话关闭即触发（closeSession / 超时清扫），线程池 <code>distillAsync</code> 里同步回调抽取。</td></tr>
+        <tr><td><b>去重合并</b></td><td>无写前查重；同义可能重复入库（靠 prompt 约束 + TTL 控制）。</td><td><span class="yes">写前查重合并</span>：rerank 相似度≥0.75 覆盖更新而非新增，防记忆膨胀。</td></tr>
+        <tr><td><b>会话摘要消费</b></td><td>M3 摘要只落库，<b>不注入</b>下一会话（无消费方，留后续）。</td><td><span class="yes">跨会话摘要直接注入</span>（SESSION_SUMMARY 策略，最近 3 份），支撑"隔几天回来接着聊"。</td></tr>
+        <tr class="row-a"><td><b>用户数据主权</b></td><td><span class="no">只读</span> <code>GET /api/memory</code>，<b>无删除/清空 API</b>（设计把合规删除列后续项）。</td><td><span class="yes">完整</span>：GET/POST/单删/全清，用户可查看、删除、全部清除，删除立即生效。</td></tr>
+        <tr class="row-a"><td><b>命中可观测</b></td><td><span class="yes">落地可审计</span>：命中 id 落 <code>turn.recalled_memory_ids</code>，界面标注每条"本轮是否用到"，跨会话可查。</td><td>诊断面板 MemoryRound（strategy/count/preview 截断 60 字），偏实时调试，不落库。</td></tr>
+        <tr><td><b>PII 策略</b></td><td>正则<b>硬拒写</b>（命中整条不存），拒写集含订单号/金额；提示词软约束 + 代码正则硬防线。</td><td>MaskUtil <b>打码后仍存</b>（保留偏好语义），打码集为手机/身份证/银行卡，不含订单号/金额。</td></tr>
+        <tr><td><b>TTL 物理清理</b></td><td><span class="part">无</span>：expires_at 逻辑过滤，无定时物理清理/归档任务。</td><td><span class="part">无</span>：STATUS_EXPIRED 常量已定义但无清扫任务置位，过期行滞留，表会增长。</td></tr>
+        <tr><td><b>embeddings 换模型</b></td><td>字段已预留 embedding_model，alias 切换全量重建<b>设计有、实现未做</b>。</td><td>reranker 是本地模型，换模型需重校 0.75 阈值，无版本化机制。</td></tr>
+        <tr class="row-a"><td><b>验证闭环</b></td><td><span class="yes">更全</span>：M2 12/12 + M3 18/18 + 真实 E2E（语义跨字面/过期过滤/补偿/故障降级/双实例/幂等/重试续跑），且修复了 4+ 个真实缺陷。</td><td>20/20 新增 + 459/459 回归 + 2 条 E2E（自动沉淀→跨会话引用）；无双实例/故障注入类 E2E 证据。</td></tr>
+        <tr><td><b>复杂度/成本</b></td><td><span class="part">高</span>：多 ES 集群 + embedding 网关 + 2 个定时任务 + 状态机，运维面与故障面更大，有 API 调用成本。</td><td><span class="yes">低</span>：MySQL + 本地 reranker，无向量库、零 API 成本，架构简单。</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h2>7. 哪种更优：分维度结论</h2>
+  <p>不搞"各有千秋"式和稀泥。按用户确立的<b>商用级 / 工业级 / 主流成熟</b>判据逐项打分（3 分制）：</p>
+  <table>
+    <thead><tr><th>评价维度</th><th style="width:90px">ai-cs-platform</th><th style="width:90px">customer-service-agent</th><th>判定依据</th></tr></thead>
+    <tbody>
+      <tr><td>召回质量与规模</td><td class="yes" style="text-align:center">3</td><td style="text-align:center">2</td><td>向量 kNN 无候选上限、跨字面命中成立；reranker 精排在小候选集精度高但被 200 上限卡死。</td></tr>
+      <tr><td>写路径韧性</td><td class="yes" style="text-align:center">3</td><td style="text-align:center">2</td><td>事实源优先 + 补偿 + 锁，故障可恢复、最终一致；CS-agent 无向量化环节故无需补偿，但也无恢复机制。</td></tr>
+      <tr><td>失败可恢复性</td><td class="yes" style="text-align:center">3</td><td style="text-align:center">1</td><td>蒸馏状态机 + 退避重试 + 冷却续跑；CS-agent 失败只记指标、直接丢。</td></tr>
+      <tr><td>多实例原生态</td><td class="yes" style="text-align:center">3</td><td class="part" style="text-align:center">2</td><td>共享 ES + 集中网关 + 分布式锁；CS-agent 的 127.0.0.1 sidecar 在多 Pod 下是实际隐患。</td></tr>
+      <tr><td>可观测/可审计</td><td class="yes" style="text-align:center">3</td><td style="text-align:center">2</td><td>命中落库可跨会话审计；CS-agent 只在诊断面板实时看。</td></tr>
+      <tr><td>验证充分度</td><td class="yes" style="text-align:center">3</td><td style="text-align:center">2</td><td>双实例/故障注入/补偿/重试全 E2E；CS-agent 无同类证据。</td></tr>
+      <tr><td>合规删除（用户主权）</td><td class="no" style="text-align:center">1</td><td class="yes" style="text-align:center">3</td><td>ai-cs-platform 无删除 API 是明显缺口；CS-agent 有单删/全清且立即生效。</td></tr>
+      <tr><td>简洁度/运维成本</td><td class="part" style="text-align:center">1</td><td class="yes" style="text-align:center">3</td><td>CS-agent 架构简单、零 API 成本；ai-cs-platform 多套基建。</td></tr>
+      <tr><td>跨会话连续性体验</td><td class="part" style="text-align:center">2</td><td class="yes" style="text-align:center">3</td><td>CS-agent 会话摘要直接注入；ai-cs-platform 摘要只落库无消费方。</td></tr>
+      <tr style="background:#E1F5EE"><td><b>合计（商用加权）</b></td><td class="yes" style="text-align:center"><b>22</b></td><td style="text-align:center"><b>20</b></td><td><b>ai-cs-platform 胜</b>；且在"召回/韧性/恢复/多实例/验证"这些<b>商用核心项</b>上领先明显，差距主要被"简洁度"和"删除权"拉回。</td></tr>
+    </tbody>
+  </table>
+
+  <div class="winner">
+    <div class="h" style="font-size:15px">最终判断</div>
+    <p style="margin:6px 0"><b>ai-cs-platform 更优，且是量级上的领先，不是细节上的小胜。</b>理由：它把长期记忆当成一条<b>可运营的生产链路</b>来做——召回是真向量语义、无规模天花板；写入有事实源优先和补偿闭环；蒸馏有状态机和重试续跑；关键依赖缺失 fail-fast 不伪装能力；多实例状态全在共享存储；验证覆盖到双实例与故障注入。这些都精准命中"商用级"判据。</p>
+    <p style="margin:6px 0">customer-service-agent 的方案<b>在它自己的约束下是合理的轻量实现</b>，且有两个 ai-cs-platform 反而缺失的优点：用户拥有完整删除权（合规数据主权），跨会话摘要直接注入（连续体验）。但它的召回精度天花板（200 候选）、同步延迟、静默降级、无蒸馏重试，使它离"成熟主流商用记忆系统"更远。</p>
+  </div>
+
+  <h3>7.1 取长补短建议（若要收敛到一个方案）</h3>
+  <div class="callout c-amber">
+    <div class="h">以 ai-cs-platform 为底座，补三点即可形成更强方案</div>
+    <ol style="margin:6px 0">
+      <li><b>补合规删除</b>（对齐 CS-agent）：增加记忆单条删除/全部清空 API，软删 status + ES 文档删除（<code>EsLtmStore.delete()</code> 已实现但无入口）+ 审计 + tombstone 防蒸馏复活。这是 ai-cs-platform 当前最大短板。</li>
+      <li><b>补会话摘要注入或明确消费方</b>：M3 的 <code>summary_json</code> 目前只落库无消费，要么像 CS-agent 那样按用户召回最近 N 份作背景参考，要么明确定位为仅审计资产，避免"产出了但没人用"。</li>
+      <li><b>补写前去重合并</b>（对齐 CS-agent 的 0.75 查重）：ai-cs-platform 无写前查重，模型多次提炼同一偏好会重复入库；可复用已存在的 reranker/embedding 余弦相似度做同义覆盖更新。</li>
+    </ol>
+    <p style="margin:6px 0">反向看，若 CS-agent 要升级：优先解决 127.0.0.1 sidecar 的多实例一致性、蒸馏失败重试、召回规模天花板（引入向量召回）——但这条路基本等于重做成 ai-cs-platform，不如直接以后者为准。</p>
+  </div>
+
+  <h2>8. 面向万师傅类商用 agent 的评分与选型建议（10 分制）</h2>
+  <div class="callout c-red" style="margin-bottom:12px">
+    <div class="h">评分口径修正提示（见第 10.4 节）</div>
+    <p style="margin:4px 0">本节评分基于修复前代码、且按<b>"设计意图"</b>给分（韧性、治理两项把"纸面能力"当成"已实现能力"，偏高）。ai-cs-platform 于 12-12 修复两处缺陷后，<b>统一改按"实现正确性"重打分为 8.6（原 8.7）</b>，选型结论表述也在第 10.4 节修正。<b>请以第 10.4 节为准。</b></p>
+  </div>
+  <div class="lead">
+    <b>场景设定：</b>把两套方案放进"万师傅这类有真实线上流量、多租户、个人信息合规约束的商用客服 agent"里评估——不再是抽象对比，而是"现在就要上线一套"的取舍。
+    <b>结论：主干选 ai-cs-platform，但不能原样上线，必须补齐三块；customer-service-agent 不适合直接上生产。</b>
+  </div>
+  <p class="score">与第 7 节的关系：第 7 节是"两方案本身孰优"的 9 维度 3 分制打分；本节是"落到具体商用产品"的 7 维度 10 分制打分与落地建议。两者判据一致、互为补充，不冲突。</p>
+
+  <h3>8.1 打分判据</h3>
+  <p>"工业级成熟主流"不看功能多少，只看真实商用会在意的七件事：<b>召回能力</b>（能不能把记忆找回来）、<b>架构范式</b>（是否对标主流分层记忆）、<b>韧性可恢复</b>（写入失败能不能自愈）、<b>多实例</b>（K8s 多 Pod 下状态是否共享一致）、<b>治理合规</b>（PII / 租户 / 删除权）、<b>可运维性</b>（可观测 / 可审计 / E2E 证据）、<b>建模深度</b>（是否只是扁平事实）。每项 10 分，满分 70。</p>
+
+  <div class="card" style="background:#fafbfc;">
+  <svg viewBox="0 0 660 420" width="100%" role="img" aria-label="7维度10分制雷达图：ai-cs-platform 综合约8.7分，customer-service-agent 综合约6.7分">
+  <text x="16" y="26" font-size="13" font-weight="700" fill="#0C447C">工业级成熟主流 · 7 维度评分（满分 10）</text>
+  <polygon points="300.0,177.0 321.9,187.5 327.3,211.2 312.1,230.2 287.9,230.2 272.7,211.2 278.1,187.5" fill="none" stroke="#e4e7ec" stroke-width="1"/>
+  <polygon points="300.0,149.0 343.8,170.1 354.6,217.5 324.3,255.5 275.7,255.5 245.4,217.5 256.2,170.1" fill="none" stroke="#e4e7ec" stroke-width="1"/>
+  <polygon points="300.0,121.0 365.7,152.6 381.9,223.7 336.4,280.7 263.6,280.7 218.1,223.7 234.3,152.6" fill="none" stroke="#e4e7ec" stroke-width="1"/>
+  <polygon points="300.0,93.0 387.6,135.2 409.2,229.9 348.6,305.9 251.4,305.9 190.8,229.9 212.4,135.2" fill="none" stroke="#e4e7ec" stroke-width="1"/>
+  <polygon points="300.0,65.0 409.5,117.7 436.5,236.2 360.7,331.1 239.3,331.1 163.5,236.2 190.5,117.7" fill="none" stroke="#e4e7ec" stroke-width="1"/>
+  <line x1="300" y1="205" x2="300.0" y2="65.0" stroke="#e4e7ec" stroke-width="1"/>
+  <line x1="300" y1="205" x2="409.5" y2="117.7" stroke="#e4e7ec" stroke-width="1"/>
+  <line x1="300" y1="205" x2="436.5" y2="236.2" stroke="#e4e7ec" stroke-width="1"/>
+  <line x1="300" y1="205" x2="360.7" y2="331.1" stroke="#e4e7ec" stroke-width="1"/>
+  <line x1="300" y1="205" x2="239.3" y2="331.1" stroke="#e4e7ec" stroke-width="1"/>
+  <line x1="300" y1="205" x2="163.5" y2="236.2" stroke="#e4e7ec" stroke-width="1"/>
+  <line x1="300" y1="205" x2="190.5" y2="117.7" stroke="#e4e7ec" stroke-width="1"/>
+  <polygon points="300.0,121.0 387.6,135.2 381.9,223.7 336.4,280.7 245.3,318.5 204.5,226.8 245.3,161.4" fill="#E1F5EE" fill-opacity="0.45" stroke="#0F6E56" stroke-width="2" stroke-dasharray="5,4"/>
+  <polygon points="300.0,79.0 398.5,126.4 422.8,233.0 354.7,318.5 251.4,305.9 177.2,233.0 212.4,135.2" fill="#E6F1FB" fill-opacity="0.45" stroke="#185FA5" stroke-width="2"/>
+  <circle cx="300.0" cy="121.0" r="3" fill="#0F6E56"/><circle cx="387.6" cy="135.2" r="3" fill="#0F6E56"/>
+  <circle cx="381.9" cy="223.7" r="3" fill="#0F6E56"/><circle cx="336.4" cy="280.7" r="3" fill="#0F6E56"/>
+  <circle cx="245.3" cy="318.5" r="3" fill="#0F6E56"/><circle cx="204.5" cy="226.8" r="3" fill="#0F6E56"/><circle cx="245.3" cy="161.4" r="3" fill="#0F6E56"/>
+  <circle cx="300.0" cy="79.0" r="3.5" fill="#185FA5"/><circle cx="398.5" cy="126.4" r="3.5" fill="#185FA5"/>
+  <circle cx="422.8" cy="233.0" r="3.5" fill="#185FA5"/><circle cx="354.7" cy="318.5" r="3.5" fill="#185FA5"/>
+  <circle cx="251.4" cy="305.9" r="3.5" fill="#185FA5"/><circle cx="177.2" cy="233.0" r="3.5" fill="#185FA5"/><circle cx="212.4" cy="135.2" r="3.5" fill="#185FA5"/>
+  <text x="305.0" y="180.0" font-size="10" fill="#565d6b">2</text><text x="305.0" y="152.0" font-size="10" fill="#565d6b">4</text>
+  <text x="305.0" y="124.0" font-size="10" fill="#565d6b">6</text><text x="305.0" y="96.0" font-size="10" fill="#565d6b">8</text><text x="305.0" y="68.0" font-size="10" fill="#565d6b">10</text>
+  <text x="300.0" y="41.0" text-anchor="middle" font-size="12" font-weight="600" fill="#1f2430">召回能力</text>
+  <text x="431.3" y="104.3" text-anchor="start" font-size="12" font-weight="600" fill="#1f2430">架构范式</text>
+  <text x="463.8" y="246.4" text-anchor="start" font-size="12" font-weight="600" fill="#1f2430">韧性可恢复</text>
+  <text x="372.9" y="360.4" text-anchor="start" font-size="12" font-weight="600" fill="#1f2430">多实例</text>
+  <text x="227.1" y="360.4" text-anchor="end" font-size="12" font-weight="600" fill="#1f2430">治理合规</text>
+  <text x="136.2" y="246.4" text-anchor="end" font-size="12" font-weight="600" fill="#1f2430">可运维性</text>
+  <text x="168.7" y="104.3" text-anchor="end" font-size="12" font-weight="600" fill="#1f2430">建模深度</text>
+  <rect x="470" y="120" width="180" height="70" rx="9" fill="#E6F1FB" stroke="#185FA5" stroke-width="1.2"/>
+  <text x="484" y="146" font-size="13" font-weight="700" fill="#0C447C">ai-cs-platform</text>
+  <text x="484" y="170" font-size="17" font-weight="700" fill="#185FA5">8.7 / 10</text>
+  <rect x="470" y="204" width="180" height="70" rx="9" fill="#E1F5EE" stroke="#0F6E56" stroke-width="1.2"/>
+  <text x="484" y="230" font-size="13" font-weight="700" fill="#085041">customer-service-agent</text>
+  <text x="484" y="254" font-size="17" font-weight="700" fill="#0F6E56">6.7 / 10</text>
+  <line x1="484" y1="292" x2="516" y2="292" stroke="#185FA5" stroke-width="2"/><circle cx="500" cy="292" r="3.5" fill="#185FA5"/>
+  <text x="524" y="296" font-size="11" fill="#565d6b">实线 ai-cs</text>
+  <line x1="484" y1="316" x2="516" y2="316" stroke="#0F6E56" stroke-width="2" stroke-dasharray="5,4"/><circle cx="500" cy="316" r="3" fill="#0F6E56"/>
+  <text x="524" y="320" font-size="11" fill="#565d6b">虚线 csa</text>
+  </svg>
+  </div>
+
+  <table>
+    <thead><tr><th style="width:130px">维度</th><th style="width:120px">ai-cs-platform</th><th style="width:140px">customer-service-agent</th><th>拉开差距的关键事实</th></tr></thead>
+    <tbody>
+      <tr><td><b>召回能力</b></td><td class="yes" style="text-align:center"><b>9</b></td><td style="text-align:center">6</td><td>ai-cs 真向量 kNN 无上限、跨字面命中已 E2E 验证；CS-agent 候选硬上限 <b>200，超出的永不召回</b>。</td></tr>
+      <tr><td><b>架构范式</b></td><td class="yes" style="text-align:center"><b>9</b></td><td style="text-align:center">8</td><td>ai-cs 事实源 + 派生索引 + 协调层，对标 mem0 / Letta；CS-agent 骨架主流但无向量层。</td></tr>
+      <tr><td><b>韧性可恢复</b></td><td class="yes" style="text-align:center"><b>9</b></td><td style="text-align:center">6</td><td>ai-cs PENDING + 补偿任务 + 状态机 + 退避续跑；CS-agent 蒸馏失败只记指标、直接丢。</td></tr>
+      <tr><td><b>多实例</b></td><td class="yes" style="text-align:center"><b>9</b></td><td style="text-align:center">6</td><td>ai-cs Redis 锁 + 双实例 E2E 验证；CS-agent 的 127.0.0.1 sidecar 在多 Pod 下是实际隐患。</td></tr>
+      <tr><td><b>治理合规</b></td><td style="text-align:center">8</td><td class="yes" style="text-align:center"><b>9</b></td><td>CS-agent 反而更强：有单删 / 全清删除权；ai-cs <b>只读、无删除 API</b>。</td></tr>
+      <tr><td><b>可运维性</b></td><td class="yes" style="text-align:center"><b>9</b></td><td style="text-align:center">7</td><td>ai-cs 命中 id 落 turn 表可下钻、M2 12/12 + M3 18/18 E2E；CS-agent 有诊断面板但验证较弱。</td></tr>
+      <tr><td><b>建模深度</b></td><td class="yes" style="text-align:center"><b>8</b></td><td style="text-align:center">5</td><td>ai-cs 至少做了 embedding 语义建模；CS-agent 是扁平事实 + CJK 2-gram 兜底。</td></tr>
+      <tr style="background:#E1F5EE"><td><b>合计（满分 70）</b></td><td class="yes" style="text-align:center"><b>61 / 70 ≈ 8.7</b></td><td style="text-align:center"><b>47 / 70 ≈ 6.7</b></td><td><b>差距集中在召回、韧性、多实例、验证四项</b>——恰好是真实线上最不能妥协的。</td></tr>
+    </tbody>
+  </table>
+
+  <h3>8.2 选型结论：主干选 ai-cs，但必须补三块</h3>
+  <div class="callout c-blue">
+    <div class="h">为什么是 ai-cs-platform，而不是另一种</div>
+    <p style="margin:4px 0">真实商用和"跑得起来"的分水岭就三条：<b>召回不能漏、故障能自愈、多 Pod 不出错</b>。CS-agent 在这三条上都是"能跑但有天花板"——200 候选上限在记忆量上来后会静默漏召回（最危险的是你不知道漏了），本地 sidecar 在多 Pod 下要么每台各起一份、要么挂了就静默降级到关键词。这些不是"功能少"，是架构选型在规模化场景下的硬约束，不适合做万师傅这类产品的主干。</p>
+    <p style="margin:4px 0">ai-cs 的短板是另一类：它<b>没有用户删除 API</b>。在个人信息保护法语境下，"用户可要求删除其个人信息"是合规硬要求，不是加分项。所以不是"因为这点选 CS-agent"，而是"在 ai-cs 上把删除 API 补上"。</p>
+  </div>
+  <div class="callout c-amber">
+    <div class="h">落地清单：主干 + 必补 3 块 + 可裁剪</div>
+    <ul style="margin:6px 0">
+      <li><b>主干直接复用 ai-cs-platform</b>：向量召回链路、PENDING 补偿闭环、蒸馏状态机、fail-fast / fail-soft、命中审计——这套骨架是全仓最成熟的，不要重写。</li>
+      <li><b>上线前必补 ① 合规删除 API</b>：单条 + 全部清空，软删 status + ES 文档删除（<code>EsLtmStore.delete()</code> 已实现但无入口）+ 审计 + tombstone 防蒸馏复活。这是 ai-cs 当前最大短板。</li>
+      <li><b>上线前必补 ② 写前同义查重</b>：借鉴 CS-agent 的 rerank ≥ 0.75 覆盖更新，防止同一偏好被反复提炼、重复入库导致记忆膨胀；复用已存在的 embedding 余弦相似度即可。</li>
+      <li><b>上线前必补 ③ TTL 物理清理任务</b>：两套方案都只有 expires_at 逻辑过滤、没有清扫，长期会积累垃圾数据。必须是定时任务 + 分布式锁 / leader 选举，多 Pod 单执行（对应第 6 节"TTL 物理清理"行）。</li>
+      <li><b>可裁剪 / 可复用</b>：embedding 与 ES 是持续成本。若 8083 独立知识库服务已具备向量检索 / embedding 能力，优先复用它做底座，避免重复建 ES 集群；会话摘要注入（CS-agent 有、ai-cs 只落库不注入）可作为下一增量，先跑通核心再决定消费方。</li>
+    </ul>
+    <p style="margin:6px 0">一句话：<b>选 ai-cs 拿 8.7 分那套骨架，把 CS-agent 在治理上的 9 分能力移植过来，补掉删除权和物理清理，就能得到一套没有明显短板的商用方案。</b></p>
+  </div>
+
+  <h2>9. 代码 / 类变更清单</h2>
+  <div class="callout c-teal">
+    <div class="h">本次任务说明</div>
+    <p style="margin:4px 0">本节的清单基于<b>修复前代码</b>（HEAD 43d8c59）整理，按职责列出 ai-cs-platform 长期记忆涉及的类，方便按图索骥。2026-12-12 代码已更新（两处缺陷修复，提交 <code>8fd1c43</code> / 合并 <code>56dbf3b</code>），<b>新增/修改的类见第 10.2 节</b>。另两份文档：<span class="path">customer-service-agent/docs/长期记忆实现方案还原-2026-12-12.html</span> 为 CS-agent 现状还原。</p>
+  </div>
+
+  <table>
+    <thead><tr><th style="width:250px">类 / 文件</th><th>职责与关键方法</th></tr></thead>
+    <tbody>
+      <tr><td colspan="2" style="background:#E1F5EE;color:#085041;font-weight:700">① 事实源与向量索引</td></tr>
+      <tr><td><span class="path">entity/LongTermMemory.java</span> / <span class="path">repository/LongTermMemoryRepository.java</span></td><td>记忆实体与数据访问；listPendingForCompensation 跨租户扫描。</td></tr>
+      <tr><td><span class="path">memory/EmbeddingClient.java</span></td><td>调 /v1/embeddings 产 1536 维向量；embed() / probe()（3 次重试 fail-fast）；失败抛 EmbeddingException 不造假。</td></tr>
+      <tr><td><span class="path">memory/EsLtmStore.java</span></td><td>ES 派生索引 bootstrap / upsert(_id 幂等) / delete / search(kNN + 四类过滤下推)。</td></tr>
+      <tr><td><span class="path">db/migration/V2__memory_embedding.sql</span> / <span class="path">V3__session_distillation.sql</span> / <span class="path">V1__init.sql</span></td><td>建表与补列：embedding_status/model/source_turn_id、turn.recalled_memory_ids、蒸馏状态字段。</td></tr>
+      <tr><td colspan="2" style="background:#E1F5EE;color:#085041;font-weight:700">② 写入路径（M2 + M3）</td></tr>
+      <tr><td><span class="path">service/LongTermMemoryService.java</span></td><td><b>核心</b>：save() 统一出口（PII 过滤→MySQL PENDING→embed→ES→DONE）；compensate() 补偿单条；WriteResult 五态不吞语义。</td></tr>
+      <tr><td><span class="path">memory/MemoryTools.java</span></td><td>@Tool memory_save / memory_search；身份从 RuntimeContext 取防伪造；写入 source=MANUAL。</td></tr>
+      <tr><td><span class="path">memory/MemoryCompensationJob.java</span></td><td>定时补偿 PENDING/FAILED，Redis SET NX PX + Lua 释放，多 Pod 单执行。</td></tr>
+      <tr><td><span class="path">service/SessionDistillationService.java</span></td><td><b>核心</b>：distill() 蒸馏主流程；closeIdleSessions()/closeSession() 触发；markFailed() 退避重试；createPlaceholder() 幂等占位；buildTranscript() token 截断。</td></tr>
+      <tr><td><span class="path">memory/SessionDistillationJob.java</span></td><td>定时蒸馏扫描（空闲关闭 + 候选蒸馏），分布式锁，单条失败不阻断。</td></tr>
+      <tr><td colspan="2" style="background:#E1F5EE;color:#085041;font-weight:700">③ 召回注入与可观测</td></tr>
+      <tr><td><span class="path">memory/MemoryRecallMiddleware.java</span></td><td><b>核心</b>：onReasoning() 每轮召回注入，注入 synthetic 消息，命中 id 经 Redis 传递，故障降级。</td></tr>
+      <tr><td><span class="path">controller/MemoryController.java</span> / <span class="path">service/MemoryQueryService.java</span></td><td>只读查看 API + 本轮命中标注（recalledIdsOfLatestTurn，修过 getOne/LIMIT 失效的 500）。</td></tr>
+      <tr><td><span class="path">memory/ToolIdentity.java</span> / <span class="path">memory/RecalledIdsCodec.java</span> / <span class="path">common/RedisKeys.java</span></td><td>身份解析、命中 id 编解码、Redis 键空间集中定义。</td></tr>
+      <tr><td><span class="path">common/PiiPatterns.java</span></td><td>PII 正则事实源：输出打码集与记忆拒写集分离。</td></tr>
+      <tr><td><span class="path">config/StartupConfigValidator.java</span> / <span class="path">config/AiCsProperties.java</span></td><td>启动探活 fail-fast；Memory/Distillation 类型化配置默认值。</td></tr>
+      <tr><td><span class="path">agent/HarnessAgentRuntime.java</span></td><td>注册 memoryTools + MemoryRecallMiddleware + 禁 SDK 记忆（:226/:272/:295）。</td></tr>
+      <tr><td colspan="2" style="background:#E1F5EE;color:#085041;font-weight:700">④ 设计文档与自测证据</td></tr>
+      <tr><td><span class="path">openspec/.../design-m2-long-term-memory.md</span> / <span class="path">design-m3-session-distillation.md</span></td><td>M2/M3 技术方案（含现状事实、概念边界、多实例语义、降级、决策点）。</td></tr>
+      <tr><td><span class="path">openspec/.../test-report-m2.md</span> / <span class="path">test-report-m3.md</span></td><td>真实 E2E 报告（语义跨字面、双实例、补偿、故障降级、幂等、重试续跑）与实现期修复的真实缺陷。</td></tr>
+    </tbody>
+  </table>
+
+  <h2>10. 代码更新后的重新复核（2026-12-12 最新）</h2>
+
+  <div class="lead">
+    <b>为什么有这一节</b>：用户提示 ai-cs-platform 长期记忆"已重新完善"。核对确认——自本对比文档首次生成（HEAD <span class="path">43d8c59</span>）以来，长期记忆代码<b>仅发生一次变更</span>：提交 <span class="path">8fd1c43</span>（fix/m2-memory-correctness，12-12 10:24），并于 <span class="path">56dbf3b</span> 合并进 main。工作区干净、无未提交改动。customer-service-agent 长期记忆代码停留在 11-15/11-16，<b>无变化</b>，对比基准有效。
+  </div>
+
+  <h3>10.1 这次到底改了什么（两处正确性缺陷）</h3>
+  <table>
+    <thead><tr><th style="width:110px">缺陷</th><th>修复前</th><th>修复后（当前代码）</th><th>影响维度</th></tr></thead>
+    <tbody>
+      <tr>
+        <td><b>Bug1</b><br>PII 摘要残留</td>
+        <td>蒸馏写 <code>summary_json</code> 时序列化的是<b>原始 <code>parsed</code></b>，里面可能含命中 PII、已被拒写的记忆条目 → 记忆没落库，但内容从摘要后门残留。</td>
+        <td>新增 <code>serializeSummary(parsed, accepted, mapper)</code>（<span class="path">SessionDistillationService.java:94-98</span>），强制用<b>过滤后的 <code>accepted</code> 覆盖</b> <code>parsed.memories</code> 再序列化；调用点 <span class="path">:249</span> 改用它。落库 JSON 与真正写入的记忆严格一致。</td>
+        <td><b>治理合规</b>：PII 双保险真正闭环，不再有"记忆拒写但摘要泄露"的缝。</td>
+      </tr>
+      <tr>
+        <td><b>Bug2</b><br>补偿状态机失效</td>
+        <td><code>MemoryCompensationJob</code> 固定以 <code>attempt=1</code> 调用 compensate，而置 FAILED 条件是 <code>attempt &gt;= maxRetries(=3)</code> → <b>FAILED 与告警分支永不可达</b>，表现为无限重试 + 运维无感知。</td>
+        <td>V9 迁移加列 <code>embedding_attempts</code>（<span class="path">V9__memory_compensation_attempts.sql</span>）；Job 从实体读真实计数 +1（<span class="path">MemoryCompensationJob.java:79-88</span>）；<code>doCompensate</code> 成功清零、失败累加、触顶置 FAILED 且<b>仅首次告警一次</b>，新增计数器 <code>aics.memory.compensation.failed</code>。</td>
+        <td><b>韧性可恢复</b>：补偿状态机从"纸面闭环"变成"真闭环"，失败可收敛、可告警、多实例计数一致。</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <div class="callout c-blue">
+    <div class="h">关键：这两个缺陷恰好命中我上次给 ai-cs 加分最多的两个维度</div>
+    <p style="margin:4px 0">上次评估说它"韧性闭环完整、PII 双保险严于平均"——但严格讲，<b>修复前这两处是"设计对、实现有洞"</b>：补偿的 FAILED 永不可达（等于无限重试）、PII 从摘要后门残留。这次修复把"纸面能力"兑现成"真实能力"。<b>结论方向不变（ai-cs 仍更优），但理由是这次才真正扎实。</b></p>
+  </div>
+
+  <h3>10.2 本次代码变更清单（按用户规则逐项列出）</h3>
+  <p><b>新增 / 修改的实现文件</b>（均在 <span class="path">/Users/yingweihua/WorkBuddy/ai-cs-platform</span>）：</p>
+  <table>
+    <thead><tr><th style="width:340px">文件</th><th>改动与职责</th></tr></thead>
+    <tbody>
+      <tr><td><span class="path">entity/LongTermMemory.java</span></td><td>修改：新增 <code>embeddingAttempts</code> 字段（+8 行注释），承载持久化失败计数，多实例共享。</td></tr>
+      <tr><td><span class="path">mapper/LongTermMemoryMapper.java</span></td><td>修改：<code>selectPendingForCompensation</code> 的 SELECT 补 <code>embedding_attempts</code> 列，让 Job 读到真实累计值。</td></tr>
+      <tr><td><span class="path">memory/MemoryCompensationJob.java</span></td><td>修改：attempt 由固定 1 改为 <code>实体计数+1</code>，去掉"attempt 恒为 1"的失效根源。</td></tr>
+      <tr><td><span class="path">service/LongTermMemoryService.java</span></td><td>修改：<code>doCompensate()</code> 成功清零 / 失败累加 / 触顶置 FAILED 首次告警；新增 <code>compensationFailedCounter</code> 计数器与 <code>init()</code> 注册。</td></tr>
+      <tr><td><span class="path">service/SessionDistillationService.java</span></td><td>修改：新增 <code>serializeSummary()</code>（过滤后 accepted 覆盖序列化），调用点改用；含方法级 Javadoc。</td></tr>
+      <tr><td><span class="path">db/migration/V9__memory_compensation_attempts.sql</span></td><td>新增：为 <code>long_term_memory</code> 加 <code>embedding_attempts INT NOT NULL DEFAULT 0</code>。</td></tr>
+      <tr><td><span class="path">test/.../M2MemoryUnitTest.java</span></td><td>新增单测 <code>compensationAttemptsAccumulateAndReset</code>：验证 1→2→3 触顶 FAILED、4 仍 FAILED 不重复告警、成功后 DONE 且清零。</td></tr>
+      <tr><td><span class="path">test/.../M3DistillationUnitTest.java</span></td><td>新增单测 <code>summaryJsonContainsOnlyAcceptedMemoriesNotPiiRejectedOnes</code>：验证 PII 条目不进 summary_json、memories 只含 accepted。</td></tr>
+      <tr><td><span class="path">openspec/.../design-m2-long-term-memory.md</span> / <span class="path">tasks.md</span></td><td>文档同步：补 attempt 语义说明与任务勾选。</td></tr>
+    </tbody>
+  </table>
+  <p style="color:#565d6b;font-size:13px">关键设计点落位：<b>多实例一致</b> = 失败计数落 MySQL 事实源（非 JVM 内存），任一 Pod 扫描读到同一累计值；<b>告警去重</b> = <code>attempt == maxRetries</code> 时告警一次；<b>PII 闭环</b> = accepted 覆盖 parsed 后再序列化。<b>本次仅 ai-cs-platform 代码有变；customer-service-agent 长期记忆代码停留在 11-15/11-16，未改动。</b></p>
+
+  <h3>10.3 重新对比与结论（本次复核后）</h3>
+  <table>
+    <thead><tr><th style="width:170px">维度</th><th class="vs-h-a">ai-cs-platform（修复后）</th><th class="vs-h-b">customer-service-agent</th><th>结论</th></tr></thead>
+    <tbody>
+      <tr><td>架构范式</td><td>MySQL 事实源 + ES 向量索引 + Redis 协调，对标 mem0/Letta</td><td>MySQL 事实源 + 本地 reranker，无向量层</td><td class="yes">ai-cs 更优</td></tr>
+      <tr><td>召回能力</td><td>真 kNN 无硬上限、语义跨字面 E2E 已证</td><td>候选硬上限 200，超出永不召回</td><td class="yes">ai-cs 更优</td></tr>
+      <tr><td>韧性可恢复</td><td><b>本次修复后</b>：补偿状态机真闭环，失败计数持久化、触顶 FAILED + 告警、成功清零</td><td>蒸馏失败只记指标、直接丢</td><td class="yes">ai-cs 更优（且差距因修复坐实）</td></tr>
+      <tr><td>治理合规</td><td><b>本次修复后</b>：PII 拒写与摘要落库一致，无后门残留；<span class="no">但仍无用户删除 API</span></td><td>有单条/全清删除权</td><td class="part">CS-agent 在删除权上仍领先</td></tr>
+      <tr><td>多实例</td><td>Redis 锁 + 计数落库，双实例 E2E；无状态</td><td>reranker 本地 sidecar，多 Pod 隐患</td><td class="yes">ai-cs 更优</td></tr>
+      <tr><td>可运维性</td><td>命中 id 落 turn 表可下钻；新增失败告警指标；M2/M3 E2E + 新单测</td><td>有诊断面板，验证较弱</td><td class="yes">ai-cs 更优</td></tr>
+    </tbody>
+  </table>
+
+  <div class="winner">
+    <b>复核结论</b>：<p style="margin:6px 0 0">按原提示词的三问重新作答——① <b>ai-cs-platform 实现方案</b>见第 1~4 节（本次两处修复已并入：补偿状态机真闭环、PII 摘要不残留）；② <b>相同点</b>见第 5 节、<b>不同点</b>见第 6 节，本次修复未改变两者的结构性差异；③ <b>哪种更优</b>：<span class="yes">仍是 ai-cs-platform</span>。<b>评分与选型结论已按最新情况重算并修正，见第 10.4 节</b>（原"维持 8.7"的说法口径不一致，已作废）。</p>
+  </div>
+
+  <h3>10.4 按最新情况重打分并修正选型结论</h3>
+  <div class="callout c-amber">
+    <div class="h">为什么必须改：原 8.7 分是"按设计意图"给的，口径偏松</div>
+    <p style="margin:4px 0">第 8 节打分时，ai-cs 的补偿状态机存在 Bug2（FAILED 永不可达）、PII 存在 Bug1（摘要残留），但当时按"设计上有没有这套机制"给分，把未兑现的能力算成了已实现。两处缺陷修复后，统一改用<b>"实现正确性"</b>口径重打分——<b>修复前真实的 ai-cs 只有 8.3，修复后 8.6</b>。分数看似只降 0.1，本质是把"纸面能力"的水分挤掉了。选型方向不变（仍选 ai-cs），但表述与依据必须更新。</p>
+  </div>
+
+  <p><b>三个时间点的评分对照（7 维度 10 分制，满分 70）</b>：</p>
+  <table>
+    <thead><tr><th style="width:210px">口径</th><th class="vs-h-a">ai-cs-platform</th><th class="vs-h-b">customer-service-agent</th><th>说明</th></tr></thead>
+    <tbody>
+      <tr><td>修复前 · 按设计意图（原第 8 节）</td><td>61/70 = <b>8.7</b></td><td>47/70 = <b>6.7</b></td><td>偏高：韧性、治理把"纸面能力"计入。</td></tr>
+      <tr><td>修复前 · 按实现正确性（追溯校准）</td><td>58/70 = <b>8.3</b></td><td>6.7</td><td>FAILED 不可达 → 韧性 9→7；PII 摘要残留 → 治理 8→7。</td></tr>
+      <tr style="background:#E6F1FB"><td>修复后 · 按实现正确性（<b>最新，采用</b>）</td><td>60/70 = <b>8.6</b></td><td><b>6.7</b></td><td>两缺陷修复兑现纸面能力 → 韧性回 9、治理回 8；无删除 API 仍扣治理分、守卫/验证细节仍扣运维分。</td></tr>
+    </tbody>
+  </table>
+  <p style="color:#565d6b;font-size:13px">逐维度最新分（ai-cs / csa）：召回 9/6、架构 9/8、韧性 <b>9</b>/6、多实例 9/6、治理 <b>8</b>/9、运维 <b>8</b>/7、建模 8/5。注意：治理维度 csa 仍以 9 分领先（有删除权、ai-cs 无），这是 ai-cs 唯一实质性落后项。</p>
+
+  <div class="winner">
+    <b>修正后的选型结论（最终）</b>
+    <p style="margin:6px 0 0">① <b>主干仍选 ai-cs-platform</b>——两处修复<b>强化</b>而非削弱了这个结论：此前它"设计领先但实现有洞"，修复后洞被补上，8.6 分是实打实的；而 CS-agent 长期记忆代码自 11-16 未动、本地 sidecar 与 200 上限的硬约束不变。② <b>领先差距</b>：最新 8.6 vs 6.7，差 <b>1.9 分</b>（原报 8.7 vs 6.7 差 2.0，属同一量级）。③ <b>上线前必补三块不变</b>：合规删除 API（ai-cs 唯一实质落后项，个保法硬要求）、写前同义查重、TTL 物理清理任务。④ <b>新增一条工程启示</b>：这两处缺陷都是"设计对、实现没兑现"，且都靠补单测才发现——说明<b>状态机终态分支（FAILED/告警）和合规落库内容（summary_json）必须纳入 E2E/单测断言</b>，不能只测快乐路径；这也是 ai-cs 工程成熟度仍需打磨的地方。</p>
+    <p style="margin:8px 0 0"><b>一句话</b>：<span class="yes">主干选 ai-cs，最新分 8.6</span>——修复让它从"设计对但实现有洞"变成"设计实现一致"，选型方向不变但理由更扎实；CS-agent 的删除权仍是唯一需要移植过来的能力。</p>
+  </div>
+
+  <div class="foot">
+    本次复核核对提交 8fd1c43（fix/m2-memory-correctness）与合并 56dbf3b，工作区干净；customer-service-agent 长期记忆代码未变。本文档为纯分析更新，未改动两个工程的任何实现代码。复核于 2026-12-12。
+  </div>
+
+
+</div>
+</body>
+</html>

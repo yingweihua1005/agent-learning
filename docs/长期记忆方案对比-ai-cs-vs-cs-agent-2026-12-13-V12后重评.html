@@ -1,0 +1,266 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>长期记忆能力对比：ai-cs-platform vs customer-service-agent（2026-12-13 · V12 后重评）</title>
+<style>
+  :root{
+    --ink:#1A2B45; --ink-2:#42536E; --muted:#6B7C93; --line:#DFE6EF;
+    --bg:#F5F8FC; --card:#FFFFFF;
+    --a:#185FA5; --a-soft:#E8F1FA; --a-ink:#0C447C;
+    --b:#B7791F; --b-soft:#FBF2DF; --b-ink:#7A4E0A;
+    --good:#1E7A4C; --good-soft:#E6F4EC; --warn:#B42318; --warn-soft:#FCECEB;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);
+    font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",Segoe UI,sans-serif;
+    line-height:1.65;font-size:14px}
+  .wrap{max-width:1120px;margin:0 auto;padding:32px 24px 64px}
+  header.top{background:linear-gradient(135deg,#123A6B 0%,#1D5A9E 60%,#2873B8 100%);
+    color:#fff;border-radius:16px;padding:34px 38px;box-shadow:0 10px 30px rgba(18,58,107,.22)}
+  header.top h1{margin:0 0 10px;font-size:26px;letter-spacing:.3px}
+  header.top .sub{opacity:.9;font-size:14px}
+  .meta{margin-top:18px;display:flex;flex-wrap:wrap;gap:10px}
+  .meta span{background:rgba(255,255,255,.16);border:1px solid rgba(255,255,255,.3);
+    border-radius:999px;padding:4px 13px;font-size:12px}
+  h2{font-size:19px;margin:34px 0 14px;padding-left:12px;border-left:4px solid var(--a);color:var(--a-ink)}
+  h3{font-size:15px;margin:22px 0 10px;color:var(--ink)}
+  p{margin:8px 0}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:20px 22px;margin:14px 0;
+    box-shadow:0 2px 8px rgba(26,43,69,.04)}
+  .lead{font-size:15px}
+  .score-row{display:flex;gap:16px;flex-wrap:wrap;margin:16px 0}
+  .score-box{flex:1;min-width:260px;border-radius:12px;padding:18px 20px;border:1px solid var(--line);background:#fff}
+  .score-box.a{border-top:4px solid var(--a)}
+  .score-box.b{border-top:4px solid var(--b)}
+  .score-num{font-size:40px;font-weight:800;line-height:1}
+  .score-box.a .score-num{color:var(--a)}
+  .score-box.b .score-num{color:var(--b)}
+  .score-num small{font-size:15px;font-weight:600;color:var(--muted)}
+  .score-name{font-weight:700;margin-bottom:6px}
+  .delta{display:inline-block;font-size:12px;border-radius:6px;padding:2px 8px;margin-left:8px}
+  .delta.up{background:var(--good-soft);color:var(--good)}
+  .delta.flat{background:#EEF2F7;color:var(--muted)}
+  table{width:100%;border-collapse:collapse;font-size:13px;margin:10px 0;background:#fff}
+  th,td{border:1px solid var(--line);padding:9px 11px;text-align:left;vertical-align:top}
+  th{background:#EFF4FA;color:var(--a-ink);font-weight:700;font-size:12.5px}
+  tbody tr:nth-child(even){background:#FAFCFE}
+  td.num{text-align:center;font-weight:700;white-space:nowrap}
+  code{background:#F0F3F8;border:1px solid #E2E8F0;border-radius:4px;padding:1px 5px;
+    font-family:"SF Mono",Menlo,Consolas,monospace;font-size:12px;color:#334}
+  .tag{display:inline-block;border-radius:5px;padding:1px 7px;font-size:11px;font-weight:700}
+  .tag.a{background:var(--a-soft);color:var(--a-ink)}
+  .tag.b{background:var(--b-soft);color:var(--b-ink)}
+  .win{color:var(--good);font-weight:700}
+  .lose{color:var(--warn);font-weight:700}
+  .radar-wrap{display:flex;justify-content:center;background:#fff;border:1px solid var(--line);
+    border-radius:12px;padding:10px}
+  .legend{display:flex;gap:22px;justify-content:center;margin:6px 0 2px;font-size:13px}
+  .legend i{display:inline-block;width:13px;height:13px;border-radius:3px;margin-right:6px;vertical-align:-2px}
+  .note{background:#F0F6FC;border-left:4px solid var(--a);border-radius:8px;padding:12px 16px;margin:12px 0;font-size:13px}
+  .note.amber{background:var(--b-soft);border-left-color:var(--b)}
+  .note.green{background:var(--good-soft);border-left-color:var(--good)}
+  ul,ol{margin:8px 0 8px 4px;padding-left:22px}
+  li{margin:5px 0}
+  .grid2{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+  @media(max-width:820px){.grid2{grid-template-columns:1fr}}
+  .caption{font-size:12px;color:var(--muted);margin-top:6px}
+  footer{margin-top:40px;padding-top:16px;border-top:1px solid var(--line);color:var(--muted);font-size:12px}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header class="top">
+  <h1>长期记忆能力全面对比 · 商用级评分</h1>
+  <div class="sub">ai-cs-platform vs customer-service-agent ｜ 2026-12-13 · V12 正确性补全后重评</div>
+  <div class="meta">
+    <span>9 维等权 · 换算百分制</span>
+    <span>已剔除运维成本维度</span>
+    <span>以当前代码事实为准（文件:行号）</span>
+    <span>范围裁定已生效：评测闭环 / 停止记忆不列入</span>
+  </div>
+</header>
+
+<h2>一、结论摘要</h2>
+<div class="card lead">
+  <p>按成熟商用 Agent 平台的长期记忆标准，本轮评分 <b>ai-cs-platform 90 / 100</b>、<b>customer-service-agent 66 / 100</b>。
+  差距集中在<b>召回建模、写入韧性、多实例隔离、验证充分度</b>四项；cs-agent 在<b>TTL 生命周期、PII 打码幂等、蒸馏查重</b>上有真实优势，已如实计入。</p>
+  <div class="score-row">
+    <div class="score-box a">
+      <div class="score-name"><span class="tag a">ai-cs-platform</span></div>
+      <div class="score-num">90<small> / 100</small><span class="delta up">较同口径上版 +2</span></div>
+      <p style="margin-top:10px;color:var(--ink-2)">V12 补齐更正语义、TTL 链路、CAS 去重与注入 trace；可观测 8→9、建模 8→9，净 +2。</p>
+    </div>
+    <div class="score-box b">
+      <div class="score-name"><span class="tag b">customer-service-agent</span></div>
+      <div class="score-num">66<small> / 100</small><span class="delta flat">与上版持平</span></div>
+      <p style="margin-top:10px;color:var(--ink-2)">今日无代码变更，维度事实与上一版一致；TTL 与蒸馏查重为其稳定强项，向量层与竞态守卫仍缺。</p>
+    </div>
+  </div>
+  <div class="note green"><b>口径调整说明：</b>已按商用级标准剔除「运维成本」维度——本地 sidecar 部署形态本身不满足商用前提，不应把"依赖少、运维轻"记为优势加分。改为 9 维等权（每维 10 分，换算百分制）。上一版同口径为 88 / 66，本版 ai-cs 因可观测与建模各 +1 而 +2，cs-agent 持平。</div>
+</div>
+
+<h2>二、能力雷达图（9 维）</h2>
+<div class="legend">
+  <span><i style="background:#185FA5"></i>ai-cs-platform · 90</span>
+  <span><i style="background:#B7791F"></i>customer-service-agent · 66</span>
+</div>
+<div class="radar-wrap">
+<svg viewBox="0 0 620 500" width="100%" role="img" aria-label="长期记忆能力九维雷达图">
+  <!-- 背景网格：颜色显式写死 -->
+  <polygon points="310.0,70.0 425.7,112.1 487.3,218.7 465.9,340.0 371.6,419.1 248.4,419.1 154.1,340.0 132.7,218.7 194.3,112.1" fill="#FFFFFF" stroke="#DFE6EF" stroke-width="1"/>
+  <polygon points="310.0,106.0 402.6,139.7 451.8,225.0 434.7,322.0 359.3,385.3 260.7,385.3 185.3,322.0 168.2,225.0 217.4,139.7" fill="none" stroke="#E6ECF3" stroke-width="1"/>
+  <polygon points="310.0,142.0 379.4,167.3 416.4,231.2 403.5,304.0 346.9,351.5 273.1,351.5 216.5,304.0 203.6,231.2 240.6,167.3" fill="none" stroke="#E6ECF3" stroke-width="1"/>
+  <polygon points="310.0,178.0 356.3,194.8 380.9,237.5 372.4,286.0 334.6,317.7 285.4,317.7 247.6,286.0 239.1,237.5 263.7,194.8" fill="none" stroke="#E6ECF3" stroke-width="1"/>
+  <polygon points="310.0,214.0 333.1,222.4 345.5,243.7 341.2,268.0 322.3,283.8 297.7,283.8 278.8,268.0 274.5,243.7 286.9,222.4" fill="none" stroke="#E6ECF3" stroke-width="1"/>
+  <!-- 轴线 -->
+  <line x1="310" y1="250" x2="310" y2="70" stroke="#DFE6EF" stroke-width="1"/>
+  <line x1="310" y1="250" x2="425.7" y2="112.1" stroke="#DFE6EF" stroke-width="1"/>
+  <line x1="310" y1="250" x2="487.3" y2="218.7" stroke="#DFE6EF" stroke-width="1"/>
+  <line x1="310" y1="250" x2="465.9" y2="340" stroke="#DFE6EF" stroke-width="1"/>
+  <line x1="310" y1="250" x2="371.6" y2="419.1" stroke="#DFE6EF" stroke-width="1"/>
+  <line x1="310" y1="250" x2="248.4" y2="419.1" stroke="#DFE6EF" stroke-width="1"/>
+  <line x1="310" y1="250" x2="154.1" y2="340" stroke="#DFE6EF" stroke-width="1"/>
+  <line x1="310" y1="250" x2="132.7" y2="218.7" stroke="#DFE6EF" stroke-width="1"/>
+  <line x1="310" y1="250" x2="194.3" y2="112.1" stroke="#DFE6EF" stroke-width="1"/>
+  <!-- cs-agent 多边形 -->
+  <polygon points="310.0,142.0 379.4,167.3 434.1,228.1 434.7,322.0 340.8,334.6 260.7,385.3 200.9,313.0 203.6,231.2 240.6,167.3" fill="#B7791F" fill-opacity="0.16" stroke="#B7791F" stroke-width="2.2"/>
+  <!-- ai-cs 多边形 -->
+  <polygon points="310.0,88.0 414.1,125.9 469.5,221.9 450.3,331.0 365.4,402.2 254.6,402.2 169.7,331.0 150.5,221.9 205.9,125.9" fill="#185FA5" fill-opacity="0.18" stroke="#185FA5" stroke-width="2.6"/>
+  <!-- 顶点 -->
+  <circle cx="310.0" cy="88.0" r="3.4" fill="#185FA5"/><circle cx="414.1" cy="125.9" r="3.4" fill="#185FA5"/><circle cx="469.5" cy="221.9" r="3.4" fill="#185FA5"/><circle cx="450.3" cy="331.0" r="3.4" fill="#185FA5"/><circle cx="365.4" cy="402.2" r="3.4" fill="#185FA5"/><circle cx="254.6" cy="402.2" r="3.4" fill="#185FA5"/><circle cx="169.7" cy="331.0" r="3.4" fill="#185FA5"/><circle cx="150.5" cy="221.9" r="3.4" fill="#185FA5"/><circle cx="205.9" cy="125.9" r="3.4" fill="#185FA5"/>
+  <circle cx="310.0" cy="142.0" r="3" fill="#B7791F"/><circle cx="379.4" cy="167.3" r="3" fill="#B7791F"/><circle cx="434.1" cy="228.1" r="3" fill="#B7791F"/><circle cx="434.7" cy="322.0" r="3" fill="#B7791F"/><circle cx="340.8" cy="334.6" r="3" fill="#B7791F"/><circle cx="260.7" cy="385.3" r="3" fill="#B7791F"/><circle cx="200.9" cy="313.0" r="3" fill="#B7791F"/><circle cx="203.6" cy="231.2" r="3" fill="#B7791F"/><circle cx="240.6" cy="167.3" r="3" fill="#B7791F"/>
+  <!-- 标签：颜色显式写死 -->
+  <g fill="#1A2B45" font-size="12.5" font-family="-apple-system,PingFang SC,sans-serif">
+    <text x="310.0" y="40.0" text-anchor="middle">召回能力</text>
+    <text x="445.0" y="89.1" text-anchor="middle">写入一致性/恢复韧性</text>
+    <text x="516.8" y="213.5" text-anchor="middle">合规删除</text>
+    <text x="491.9" y="355.0" text-anchor="middle">跨会话连续性</text>
+    <text x="381.8" y="447.3" text-anchor="middle">多实例/租户隔离</text>
+    <text x="238.2" y="447.3" text-anchor="middle">PII/隐私</text>
+    <text x="128.1" y="355.0" text-anchor="middle">可观测/审计</text>
+    <text x="103.2" y="213.5" text-anchor="middle">建模深度</text>
+    <text x="175.0" y="89.1" text-anchor="middle">验证充分度</text>
+  </g>
+  <g fill="#6B7C93" font-size="10" font-family="sans-serif">
+    <text x="316" y="73">10</text><text x="316" y="109">8</text><text x="316" y="145">6</text>
+    <text x="316" y="181">4</text><text x="316" y="217">2</text>
+  </g>
+</svg>
+</div>
+<div class="caption">雷达为 9 边形，两多边形均按实际分绘制，顶点坐标由分数线性映射，与下表严格一致。运维成本维度已剔除，不再作为任何一方的加/扣分项。</div>
+
+<h2>三、维度打分与事实依据</h2>
+<div class="card" style="padding:6px">
+<table>
+<thead><tr><th style="width:130px">维度</th><th style="width:56px">ai-cs</th><th style="width:56px">cs-agent</th><th>判定依据（当前源码 / 迁移事实）</th></tr></thead>
+<tbody>
+<tr><td><b>召回能力</b></td><td class="num">9</td><td class="num">6</td>
+<td><span class="tag a">ai-cs</span> ES 真向量 kNN，租户 / 用户 / ACTIVE / 未过期四类过滤下推 ES，topK 无硬上限；V12 加相关性门槛（默认 0 不误伤）与真实注入 ID，跨字面语义命中已 E2E。<code>MemoryRecallMiddleware.java:103-166</code> · <code>EsLtmStore.java</code>。<br>
+<span class="tag b">cs-agent</span> RERANK 本地精排精度高，但候选硬上限约 200（<code>application.yml:349</code>），reranker 为 <code>127.0.0.1:18510</code> sidecar；KEYWORD 走 CJK 2-gram + 新鲜度。语义精排依赖 sidecar 在线。</td></tr>
+
+<tr><td><b>写入一致性 / 恢复韧性</b></td><td class="num">9</td><td class="num">6</td>
+<td><span class="tag a">ai-cs</span> MySQL 事实源 + PENDING 落库 + 补偿重推；V12 新增 <code>version</code> 乐观锁 CAS（防旧 DONE/PENDING 覆盖 DELETED）、<code>content_hash</code> 唯一键去重、<code>next_retry_at</code> 退避防饥饿、attempt 从 DB 持久化。更正走 <code>supersede()</code> CAS 停用旧条。<code>V12__memory_correctness.sql:14-41</code> · <code>LongTermMemoryService.java:105-196,390-413</code>。<br>
+<span class="tag b">cs-agent</span> 直接 <code>insert</code>、<code>updateById</code> 置废，无 version / 唯一键 / 补偿队列；蒸馏查重靠 rerank 相似度覆盖更新（<code>MemoryDistillService.java:162-210</code>），rerank 不可用时退化为“低相似度即新增”，靠 TTL 兜底。</td></tr>
+
+<tr><td><b>合规删除（用户主权）</b></td><td class="num">9</td><td class="num">7</td>
+<td><span class="tag a">ai-cs</span> V10 三表（deleted_at / 墓碑 / 审计）；单删 + 全清 API；MySQL 置 DELETED → 内容哈希墓碑防复活 → ES delete → append-only 审计；跨租户 404；补偿 SQL 与 <code>getByIds</code> 双重复核；V12 补 ES 删除 outbox 重试。真实 E2E 全通过。<code>MemoryDeleteService.java</code> · <code>V10</code> · <code>V12:43-58</code>。<br>
+<span class="tag b">cs-agent</span> 早有单删 / 全清 + 审计 + 事务置废（<code>LongTermMemoryServiceImpl.java:88-112</code>），无内容哈希墓碑、无跨租户校验，删除后若同一内容再次蒸馏可被写回。</td></tr>
+
+<tr><td><b>跨会话连续性</b></td><td class="num">9</td><td class="num">8</td>
+<td><span class="tag a">ai-cs</span> <code>SessionSummaryInjectionMiddleware</code> order=4，取最近 DONE 摘要、只取 summary 不与 M2 召回重复；Redis SET NX 首轮注入去重；DB/Redis 失败降级不阻断；主 / 领域 Agent 均挂载；已 E2E。<br>
+<span class="tag b">cs-agent</span> 原生 <code>SESSION_SUMMARY</code> 四节结构化摘要直接注入，无首轮去重，每轮重复注入（靠 token 上限控制）；<code>V4__session_summary.sql</code>。</td></tr>
+
+<tr><td><b>多实例 / 租户隔离</b></td><td class="num">9</td><td class="num">5</td>
+<td><span class="tag a">ai-cs</span> 状态全在 MySQL / Redis / ES 共享存储，Redis 租约 + 双实例 E2E；MyBatis-Plus 租户拦截器强制 tenant 条件；V12 给后台 job 的 mapper 加 <code>@InterceptorIgnore(tenantLine)</code> 修无上下文失效。<br>
+<span class="tag b">cs-agent</span> <code>cs_long_term_memory</code> 的 tenant 列由 V25 后补（<code>V25__tenancy.sql:57</code>），核心 service 按 userId 查询；reranker 本地 sidecar + 蒸馏本地线程池，多 Pod 部署存在状态与可用性隐患——这是商用前提下的实质短板，已在本维度扣分，不单列运维项。</td></tr>
+
+<tr><td><b>PII / 隐私</b></td><td class="num">9</td><td class="num">8</td>
+<td><span class="tag a">ai-cs</span> 正则命中即拒写（fail-closed），拒写集与输出打码集分离；已修“摘要后门残留”（蒸馏摘要同样过 PII）；<code>LongTermMemoryService.java:118</code>。<br>
+<span class="tag b">cs-agent</span> <code>MaskUtil.mask()</code> 打码后入库（保留前 3 后 4，幂等），手机 / 身份证 / 银行卡三类（<code>LongTermMemoryServiceImpl.java:73-85</code>）。打码可回溯性弱于拒写，但实现简单稳定。</td></tr>
+
+<tr><td><b>可观测 / 可审计</b></td><td class="num win">9 ↑</td><td class="num">7</td>
+<td><span class="tag a">ai-cs</span> <b>本版 +1</b>：V12 新增 <code>memory_injection_trace</code>（候选 / 淘汰 / 真实注入 / 降级原因 / 耗时）与审计表；命中 ID 落 <code>turn.recalled_memory_ids</code> 可下钻；多 counter + 关键依赖 fail-fast；<code>V12:60-76</code> · <code>MemoryDiagnosticsService.java</code>。<br>
+<span class="tag b">cs-agent</span> 有诊断面板与 counter、审计记录，但无逐轮注入候选 / 淘汰明细，排障粒度较粗。</td></tr>
+
+<tr><td><b>建模深度</b></td><td class="num win">9 ↑</td><td class="num">6</td>
+<td><span class="tag a">ai-cs</span> <b>本版 +1</b>：embedding 语义向量（写入与召回同模型，向量空间一致）；V12 补 <code>assertion_type</code>（USER_CONFIRMED / MODEL_INFERRED / SESSION_BOUND）、<code>scope</code>、<code>supersedes_id</code>，支持更正 / 替代语义；TTL 明确。<code>V12:16-21</code>。<br>
+<span class="tag b">cs-agent</span> 扁平事实 + CJK 2-gram 兜底 + 本地 reranker 精排，无向量层；有 scope（PREFERENCE/FACT）与 expires_at，但无断言类型 / 来源会话建模。</td></tr>
+
+<tr><td><b>验证充分度</b></td><td class="num">9</td><td class="num">6</td>
+<td><span class="tag a">ai-cs</span> 单测 274/274；M2 12/12 + M3 18/18；双实例 / 故障注入 / 补偿 / 重试 E2E；本版另做真实 DB CAS 幂等、墓碑、outbox PENDING→DONE、trace 双通道、重放与 ES 重建验证。<br>
+<span class="tag b">cs-agent</span> 20/20 新增 + 459/459 回归 + 2 条 E2E（自动沉淀→跨会话引用），无双实例 / 故障注入类证据。</td></tr>
+
+<tr style="background:#EFF4FA"><td><b>合计（9 维等权换算百分制）</b></td><td class="num" style="color:#185FA5;font-size:16px">90</td><td class="num" style="color:#B7791F;font-size:16px">66</td><td>差距集中在召回、写入韧性、多实例、验证、合规删除五项；cs-agent 的 TTL 与 PII 打码优势已计入。</td></tr>
+</tbody>
+</table>
+</div>
+
+<h2>四、关键能力逐项对照</h2>
+<div class="card" style="padding:6px">
+<table>
+<thead><tr><th style="width:150px">能力点</th><th>ai-cs-platform</th><th>customer-service-agent</th></tr></thead>
+<tbody>
+<tr><td><b>事实源与召回</b></td>
+<td>MySQL 权威 + ES 向量索引；写入即 embed，失败落 PENDING 由补偿重推；召回保留 ES 分数并做门槛过滤与回表复核。<code>LongTermMemoryService.java</code> · <code>EsLtmStore.java</code></td>
+<td>单表 <code>cs_long_term_memory</code>，三策略召回（LLM 语义筛选 / KEYWORD / RERANK），候选上限约 200；无向量层，精排依赖本地 sidecar。</td></tr>
+<tr><td><b>写入去重 / 更正</b></td>
+<td>内容哈希唯一键拒重；蒸馏 prompt 喂已有 ACTIVE 记忆清单识别同义覆盖，模型返回 <code>supersedesId</code> 经候选校验后 CAS 停用旧条；幻觉 / 越权 ID 降级为新增。</td>
+<td>蒸馏 merge 用 rerank 相似度 ≥ 阈值覆盖更新旧条（INSERTED/UPDATED），rerank 不可用时退化为新增，靠 TTL 兜底；无数据库唯一键兜底。</td></tr>
+<tr><td><b>有效期 / TTL</b></td>
+<td>显式 TTL 优先 &gt; SESSION_BOUND / scope=SESSION 自动赋值 &gt; GLOBAL 永久；上限钳制 30 天防溢出。<b>注意</b>：当前生产写入路径（memory_save / 蒸馏）均写 GLOBAL，自动赋值入口待产品语义启用。</td>
+<td><code>expires_at</code> 字段 + 召回时过滤；蒸馏按 retentionDays 自动设有效期（0=永久）。TTL 真实生效，是其稳定强项。</td></tr>
+<tr><td><b>删除与复活防护</b></td>
+<td>单删 / 全清 + 内容哈希墓碑（M2/M3 两条写路径同一出口拦截）+ append-only 审计 + ES outbox 重试 + 跨租户 404 + 补偿 SQL 加 status='ACTIVE'。</td>
+<td>单删 / 全清 + 事务置废 + 审计；无哈希墓碑、无跨租户校验；同一内容再次蒸馏存在被写回风险。</td></tr>
+<tr><td><b>诊断与评测</b></td>
+<td>injection_trace 逐轮记录候选 / 淘汰 / 真实注入 / 降级原因；命中 ID 落 turn 可下钻；多 counter。<b>评测闭环已按范围裁定归位 R5，不计入长期记忆</b>。</td>
+<td>诊断面板 + counter + 审计；无逐轮注入明细；“停止记忆”语义在其侧同样未列本范围。</td></tr>
+</tbody>
+</table>
+</div>
+
+<h2>五、范围裁定说明（本版新增口径）</h2>
+<div class="note amber">
+用户于 2026-12-13 确认：codex 复核 P2 两项<b>不属于长期记忆能力本身</b>，已从长期记忆评分范围移出——
+① <b>记忆效果评测闭环 / 金标集</b> → 平台级「评测与反馈闭环」域（R5），记忆只是被测对象之一，卡在未上线、无金标数据；
+② <b>“停止记忆”产品语义</b> → 意图编排 + 记忆治理策略域，卡在产品语义拍板而非存储能力。
+两项均为智能体平台技术，非客服业务噪音，故不丢弃、只归位。裁定已固化于 <code>design-m2-long-term-memory.md §8.1</code>，提交 <code>7fcec9d</code> 并合并 main（<code>6ff2bd2</code>）。
+</div>
+
+<h2>六、差距归因与建议</h2>
+<div class="grid2">
+  <div class="card">
+    <h3>ai-cs 的剩余短板（扣分点）</h3>
+    <ul>
+      <li><b>召回门槛未校准</b>：<code>minScore</code> 默认 0，相关性过滤机制已在但未经真实样本标定。</li>
+      <li><b>TTL 触发入口待产品</b>：链路已接通，但生产写入目前全为 GLOBAL，自动赋值未实际触发。</li>
+      <li><b>更正端到端未单独 E2E</b>：依赖模型真实输出 <code>supersedesId</code>，由候选校验单测 + CAS DB 实测 + 装配启动三重覆盖替代。</li>
+      <li>ES / embedding / Redis 组件多，链路长——但按商用标准这是必要复杂度，不作为评分项。</li>
+    </ul>
+  </div>
+  <div class="card">
+    <h3>cs-agent 的强项与短板</h3>
+    <ul>
+      <li><b>强项</b>：TTL 真实生效、PII 打码幂等稳定、蒸馏 rerank 查重覆盖更新。</li>
+      <li><b>短板</b>：无向量层（建模 6）、候选上限约 200、reranker 本地 sidecar 不满足商用多 Pod 前提（多实例 5）。</li>
+      <li><b>删除可复活</b>：无内容哈希墓碑，同一内容可能被蒸馏写回。</li>
+      <li><b>验证弱</b>：无双实例 / 故障注入证据，召回正确性缺数据驱动闭环。</li>
+    </ul>
+  </div>
+</div>
+<div class="note">
+<b>结论：</b>若目标是商用级长期记忆能力上限，ai-cs-platform 的架构更接近工业标准（事实源 / 向量召回 / CAS / 墓碑 / 审计 / trace / TTL / 更正），剩余差距在效果数据校准；cs-agent 以更轻的依赖拿到了可用能力，适合轻量场景，但多实例与可恢复性需要先补。两条路线并非简单优劣，而是<b>能力完备度</b>上的差距——运维成本已从评分口径中剔除，不再作为任何一方的加分理由。
+</div>
+
+<footer>
+  评分方法：9 维等权，每维 0-10 分，求和后换算百分制（满分 100）。运维成本维度已按商用级标准剔除——本地 sidecar 部署形态本身不满足商用前提，不作为优势加分。
+  所有事实依据均指向当前工作树源码与 Flyway 迁移，行号为核实时的实际位置。ai-cs 分数变化来自 12-13 完成的 V12 正确性补全（可观测 8→9、建模 8→9）。
+  本报告为静态 + 事实对比，不替代真实流量下的效果评测（已归位 R5）。生成时间：2026-12-13
+</footer>
+
+</div>
+</body>
+</html>

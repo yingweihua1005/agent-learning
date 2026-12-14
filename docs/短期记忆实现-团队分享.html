@@ -1,0 +1,541 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="description" content="以订单号追问为例，从 agent-learning 的 Java 源码读懂会话恢复、滚动摘要、上下文预算与失败重试。">
+<title>短期记忆是怎么实现的？ · agent-learning 工程分享</title>
+<style>
+:root{--ink:#132e3a;--body:#324e5c;--muted:#536c77;--line:#d7e2e5;--paper:#f6f8f8;--teal:#006d64;--mint:#e2f5ef;--blue:#275da1;--ice:#ebf2fc;--gold:#94511b;--sand:#fff1dd;--red:#a13936;--mono:"SFMono-Regular",Consolas,"Liberation Mono",monospace}
+*{box-sizing:border-box}
+html{scroll-padding-top:85px;scroll-behavior:smooth}
+body{margin:0;color:var(--body);font:17px/1.78 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;background:white;overflow-wrap:anywhere}
+a{color:var(--teal);text-underline-offset:4px}
+h1,h2,h3,p,figure,pre,ol,ul{margin:0}
+h1,h2,h3,strong,b,summary{color:var(--ink)}
+h1{font-size:clamp(34px,4.2vw,55px);line-height:1.18;letter-spacing:-.045em;margin:12px 0 19px}
+h2{font-size:clamp(26px,3vw,35px);line-height:1.35;letter-spacing:-.025em;margin:6px 0 14px}
+h3{font-size:21px;line-height:1.45;margin:29px 0 9px}
+p+p{margin-top:12px}
+small,.note,figcaption,.source{font-size:14px;line-height:1.7;color:var(--muted)}
+code,.mono,pre{font: .9em/1.6 var(--mono);font-variant-ligatures:none}
+code{padding:.14em .32em;color:#245260;background:#eef4f5;border-radius:4px}
+pre{white-space:pre-wrap;background:#112f3b;color:#ecf6f6;padding:20px 24px;border-radius:10px;font-size:15px;margin:14px 0;tab-size:2}
+pre em{color:#80e2cc;font-style:normal}pre i{color:#b6cbd3;font-style:normal}
+button{cursor:pointer;font:inherit;color:var(--ink);border:1px solid #bbcbcf;background:white;border-radius:7px;padding:6px 13px;font-size:14px}
+button:hover,button[aria-pressed=true]{color:white;background:var(--teal);border-color:var(--teal)}
+:focus-visible{outline:3px solid #df8e26;outline-offset:4px}
+.bar{position:sticky;top:0;background:#fff;border-bottom:1px solid var(--line);z-index:5}
+#progress{position:absolute;height:3px;background:#12a089;bottom:-1px;width:0}
+.top,.page{margin:auto;max-width:1280px;padding-inline:42px}
+.top,.brand,.actions,.label,.source,.controls,.between{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.top,.between{justify-content:space-between}
+.top{height:64px}
+.brand{font:700 18px var(--mono);color:var(--ink);text-decoration:none;letter-spacing:-.5px}
+.brand svg{width:30px}
+.actions{font-size:14px;color:var(--muted)}
+.page{display:grid;grid-template-columns:195px minmax(0,1fr);gap:clamp(28px,5vw,82px)}
+aside{position:sticky;top:110px;align-self:start}
+.label,aside>p,.kicker,.fig{color:var(--teal);font-size:13px;font-weight:700;letter-spacing:.09em}
+.label:before{content:"";width:25px;height:3px;background:#069b86}
+nav{margin:17px 0 22px}
+nav a{display:flex;gap:12px;align-items:center;text-decoration:none;color:var(--muted);font-size:15px;padding:9px 10px;border-left:2px solid var(--line)}
+nav a span{font:13px var(--mono)}
+nav a.active,nav a:hover{background:#edf7f4;border-color:var(--teal);color:var(--teal);font-weight:bold}
+main{min-width:0;padding-bottom:50px}
+section{padding:53px 0;border-bottom:1px solid var(--line)}
+#story{padding-top:46px}
+.lead{font-size:19px;line-height:1.75}
+.story{background:#102e3c;color:#d2e4e9;padding:28px 32px;margin:27px 0 21px;border-radius:16px}
+.story .fig,.story small{color:#94dccc}
+.story h2{color:white;font-size:clamp(22px,2.6vw,30px);margin:6px 0 22px}
+.story strong{color:white}
+.dialogue{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:32px;align-items:center}
+.chat{display:grid;grid-template-columns:auto 1fr;gap:11px 16px;align-items:baseline;font-size:16px}
+.chat .mono{font-size:13px;color:#95bdc8}
+mark{background:#ffe3a8;color:#5b360d;padding:1px 5px;border-radius:4px;font-weight:bold}
+.chat .ask{color:#88eed8;font-weight:bold}
+.preview{border:1px solid #42616d;border-radius:10px;background:#193b49;padding:16px 19px;font-size:15px}
+.preview p{display:grid;grid-template-columns:82px 1fr;align-items:baseline;gap:8px;line-height:1.55}
+.preview p+p{margin-top:10px}
+.preview span{font:12px var(--mono);color:#a2c5d4}
+.preview p:nth-child(2) span{color:#ffda96}
+.story figcaption{color:#c0d7de;border-top:1px solid #385865;padding-top:15px;margin-top:22px}
+table{width:100%;border-collapse:collapse;margin:16px 0 12px;font-size:16px;line-height:1.65;text-align:left}
+td,th{padding:12px 14px;vertical-align:top;border-bottom:1px solid var(--line)}
+th{font-size:14px;color:var(--muted);background:var(--paper)}
+td:first-child{font-weight:600;color:var(--ink);width:23%}
+td small{display:block}
+.source{gap:8px 16px;margin-top:18px}
+.source a{font:13px/1.6 var(--mono)}
+.box{background:var(--paper);border:1px solid var(--line);margin:23px 0;border-radius:14px;padding:23px 26px}
+.box>.fig{margin-bottom:16px}
+.flow{margin:0 auto;max-width:780px;text-align:center;font-size:16px;line-height:1.45}
+.node,.piece{background:white;border:1px solid #b9ccd2;border-radius:9px;padding:11px 15px}
+.node{width:78%;margin:auto}
+.node b,.piece b{display:block;font-size:17px}
+.node small,.piece small{display:block;color:inherit;line-height:1.55;margin-top:3px}
+.green,.green b{background:var(--mint);color:var(--teal);border-color:#90cdbf}
+.blue,.blue b{background:var(--ice);color:var(--blue);border-color:#aec9eb}
+.gold,.gold b{background:var(--sand);color:var(--gold);border-color:#edc58e}
+.dark,.dark b{background:var(--ink);color:white;border-color:var(--ink)}
+.arrow{display:flex;justify-content:center;align-items:center;height:30px;color:#47778a;font:22px/1 sans-serif}
+.fork{display:grid;grid-template-columns:1fr 1fr;gap:22px;position:relative;padding:22px 0}
+.fork:before,.fork:after{content:"";position:absolute;left:calc(25% - 6px);right:calc(25% - 6px);height:10px;border:solid #7396a4;border-width:1.5px 1.5px 0;top:11px}
+.fork:after{transform:rotate(180deg);top:auto;bottom:11px}
+.fork .piece{position:relative;display:flex;justify-content:center;flex-direction:column}
+.fork .piece:first-child:before,.fork .piece:first-child:after{content:"";height:11px;border-left:1.5px solid #7396a4;position:absolute;left:calc(100% + 12px);top:-23px}
+.fork .piece:first-child:after{top:auto;bottom:-23px}
+.fork+.arrow{height:18px;margin-top:-7px}
+.box figcaption{margin-top:16px}
+.callout{border-left:4px solid #16977f;padding:12px 18px;background:#eff8f6;margin-top:20px;font-size:16px}
+.callout.warn{border-color:#d69136;background:#fff7ec}
+details{border:1px solid var(--line);border-radius:9px;margin-top:14px;padding:13px 18px}
+summary{cursor:pointer;font-weight:600;line-height:1.55}
+details[open] summary{margin-bottom:12px}
+details p,li{font-size:16px}
+ol,ul{padding-left:24px}li+li{margin-top:8px}li::marker{color:var(--teal);font-weight:700}
+.rail{display:flex;align-items:stretch;gap:10px;font-size:15px;line-height:1.5;text-align:center}
+.rail .piece{flex:1;display:flex;justify-content:center;flex-direction:column;padding:13px 10px}
+.rail .arrow{align-self:center}
+.timeline{display:grid;grid-template-columns:120px repeat(4,1fr);gap:7px;margin:18px 0 12px;align-items:stretch}
+.timeline>*{display:grid;place-items:center;font-size:15px;padding:9px 4px;text-align:center;border-radius:5px}
+.timeline>b{justify-items:start;font-size:14px}
+.timeline .span2{grid-column:span 2}
+.timeline .span3{grid-column:span 3}
+.timeline .off{color:var(--muted);border:1px dashed #bdcace}
+.timeline .th{font:600 14px var(--mono);color:var(--muted)}
+.controls{gap:8px;margin:16px 0}
+input[type=range]{width:100%;accent-color:var(--teal);margin:15px 0;cursor:pointer}
+#tokens{font:700 23px var(--mono);color:var(--teal)}
+.meter{display:flex;background:#dce6e9;height:17px;overflow:hidden;border-radius:5px;margin:16px 0 10px}
+.meter span{display:block;background:var(--ink)}
+.meter span:nth-child(2){background:#db8b24}
+.meter span:nth-child(3){background:#3e7cca}
+#result{font-size:18px;font-weight:bold;color:var(--ink);line-height:1.55;margin:12px 0 5px}
+#result.reject{color:var(--red)}
+#why{font-size:16px}
+.legend{display:flex;gap:6px 18px;font-size:14px;flex-wrap:wrap}
+.legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:6px}
+footer{margin-top:30px}
+@media(max-width:1050px){
+.page,.top{padding-inline:25px}.page{grid-template-columns:160px minmax(0,1fr);gap:24px}
+.story{padding:24px}.dialogue{gap:17px}.chat{gap:8px}.preview{padding:14px}
+}
+@media(max-width:920px){
+.page{display:block}aside{position:static}aside>p,aside>small{display:none}
+nav{display:flex;flex-wrap:wrap;margin:14px 0 0;gap:6px 14px}
+nav a{border:0;padding:4px;gap:5px;font-size:14px}
+#story{padding-top:25px}
+}
+@media(max-width:720px){
+body{font-size:16px}.lead{font-size:17px}.page,.top{padding-inline:17px}
+.top{height:56px}.brand{font-size:16px;gap:6px}.actions span,.actions button:first-of-type{display:none}
+section{padding:36px 0}.story,.box{padding:17px 14px}
+.dialogue{grid-template-columns:1fr}.chat{gap:9px 14px}
+.node{width:100%}.node b,.piece b{font-size:16px}
+.fork .piece{padding:10px 6px}.node small,.piece small{font-size:13px}
+.rail{flex-direction:column;gap:3px}.rail .arrow{transform:rotate(90deg);height:22px}
+.timeline{grid-template-columns:64px repeat(4,minmax(0,1fr));gap:4px}
+.timeline>*{font-size:13px;padding:6px 2px}.timeline>b,.timeline .th{font-size:12px}
+th,td{padding:9px 5px;font-size:14px}td:first-child{width:24%}
+pre{font-size:13px;padding:13px}nav{gap:4px 8px}nav a{font-size:13px}
+button{padding:5px 8px}.source{gap:6px 11px}
+}
+#request .fig{display:flex;align-items:center;justify-content:space-between;gap:6px}
+#compact{white-space:nowrap}
+@media screen{
+#request .brief small,#request .brief figcaption{display:none}
+#request .brief{padding:9px 16px}
+#request .brief .fig{margin-bottom:7px}
+#request .brief .decision b{display:none}
+#request .brief .decision small{display:block;margin:0;font-size:18px;font-weight:bold}
+#request .brief .arrow{height:21px}
+#request .brief .fork+.arrow{height:18px}
+#request .brief .node,#request .brief .piece{padding:5px 10px}
+#request .brief .node b,#request .brief .piece b{font-size:18px}
+}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+@page{size:A4;margin:14mm}
+@media print{
+*{print-color-adjust:exact;-webkit-print-color-adjust:exact}
+body{font-size:11pt;line-height:1.55}.page{display:block;padding:0}main{padding:0}
+aside,.bar,.controls,input,#compact{display:none}
+#failure,#restore,#input{font-size:10pt;line-height:1.45}
+#failure li,#failure td,#failure th,#restore details p,#input details p{font-size:9.5pt;line-height:1.45}
+#failure td,#failure th{padding:5px 7px}
+#restore .box,#failure .box,#input .box,#restore details,#input details{padding:9px;margin:9px 0}
+#restore pre{padding:10px;margin:9px 0;line-height:1.4}
+#restore .node,#restore .piece{padding:5px}
+#restore details[open] summary,#input details[open] summary{margin-bottom:5px}
+#restore details p+p,#input details p+p{margin-top:5px}
+#restore .source,#failure .source,#input .source{margin-top:9px;gap:2px 10px}
+#failure li+li{margin-top:4px}
+#failure h3,#restore h3,#input h3{margin:10px 0 5px}
+#failure table{margin:8px 0}
+#restore .fig,#failure .fig,#input .fig{margin-bottom:8px}
+#restore figcaption,#failure figcaption,#input figcaption{margin-top:8px}section,#story{padding:0;border:none}section+section{break-before:page}
+h1{font-size:28pt}h2{font-size:20pt}h3{font-size:14pt;margin:15px 0 5px}
+h2,h3,.label,summary{break-after:avoid}figure,tr,details,pre,.callout,.box{break-inside:avoid}
+td,th,li,details p,.note,.source,.lead,.callout,pre{font-size:10pt}td,th{padding:7px}
+.box,.story{padding:14px;margin:13px 0}.node,.piece{padding:7px 9px}.arrow{height:21px}
+.node b,.piece b{font-size:11pt}.node small,.piece small,figcaption{font-size:9pt}
+.source a{font-size:8pt}.dialogue{grid-template-columns:1fr 1fr;gap:15px}.rail{flex-direction:row}.rail .arrow{transform:none}
+}
+</style>
+</head>
+<body id="top">
+<header class="bar"><div class="top">
+<a class="brand" href="#top"><svg viewBox="0 0 32 32" aria-hidden="true"><path fill="#0e736a" d="M16 1 31 9 16 17 1 9Z"/><path fill="none" stroke="#189d8e" stroke-width="3" d="m2 15 14 7.5L30 15"/><path fill="none" stroke="#153847" stroke-width="3" d="m2 22 14 7.5L30 22"/></svg>agent-learning</a>
+<div class="actions"><span>工程实践分享</span><button id="expand">展开全部细节</button><button onclick="window.print()">打印 / PDF</button></div>
+</div><div id="progress"></div></header>
+<div class="page">
+<aside><p>本次分享</p>
+<nav aria-label="文章目录">
+<a href="#story" class="active"><span>01</span>追问订单号</a>
+<a href="#request"><span>02</span>一次请求的全程</a>
+<a href="#restore"><span>03</span>恢复近期原文</a>
+<a href="#summary"><span>04</span>旧对话变成摘要</a>
+<a href="#input"><span>05</span>组装模型输入</a>
+<a href="#failure"><span>06</span>中断与重试</a>
+<a href="#proof"><span>07</span>验证与复盘</a>
+</nav>
+<small>源码基线 <b class="mono">87de468</b><br>AgentScope Java 2.0.5<br>2026 年 12 月 13 日</small></aside>
+<main>
+<section id="story">
+<div class="label">01 &nbsp; / &nbsp; 多轮对话</div>
+<h1>短期记忆是怎么实现的？</h1>
+<p class="lead">每次需要生成新答案时，服务端都会为模型重新准备上下文。它从同一会话取出近期问答，必要时加上更早的摘要，再给本轮问题留足空间。模型能用到哪些信息，取决于这一次实际发出的消息。</p>
+<figure class="story">
+<div class="fig">案例 &nbsp; / &nbsp; 售后咨询</div>
+<h2>第 4 轮，模型还知道第 1 轮的订单号吗？</h2>
+<div class="dialogue">
+<div class="chat">
+<span class="mono">01</span><div>我的订单号是 <mark>A7291</mark>，想改地址。</div>
+<span class="mono">02</span><div>新地址在杭州。</div>
+<span class="mono">03</span><div>收件人保持不变。</div>
+<span class="mono ask">04</span><div class="ask">帮我整理一下，带上订单号。</div>
+</div>
+<div class="preview">
+<p><span>SYSTEM</span>你是一个简洁、准确的问答助手。</p>
+<p><span>ASSISTANT</span><strong>摘要 · 订单 <mark>A7291</mark> 申请改地址</strong></p>
+<p><span>HISTORY</span>第 2、3 轮的完整问答</p>
+<p><span>USER</span>帮我整理一下，带上订单号。</p>
+</div>
+</div>
+<figcaption>示意中把原文窗口缩到 4 条消息，即 2 轮问答。示例先列出用户发言，再展示本次输入结构。HISTORY 代表两对 USER 和 ASSISTANT 消息。假设摘要生成成功、保留了编号且能放入本次输入。</figcaption>
+</figure>
+<p><strong>这次能找到 A7291，因为摘要里有它。</strong>如果摘要漏了编号，最近两轮也没有重复它，模型就缺少依据。此时应请用户确认，不能把“申请改地址”说成“已改好”。当前工程只支持文本问答，无法实际修改订单。</p>
+<h3>同一段对话，有三种不同的用途</h3>
+<table>
+<thead><tr><th>看哪里</th><th>保存或组装什么</th><th>回答什么问题</th></tr></thead>
+<tbody>
+<tr><td>MySQL<small>持久记录</small></td><td><code>turn</code> 每轮一行，记录问题、状态和答案。<code>agent_conversation</code> 存摘要和覆盖进度。</td><td>哪些问答已成功？页面翻历史、缓存重建和摘要选材都只取成功轮次。</td></tr>
+<tr><td>Redis<small>近期原文</small></td><td><code>AgentState</code> 缓存近期消息，默认最多 20 条，约 10 轮，还要满足 token 上限。</td><td>下轮从哪里继续？缓存空闲 48 小时过期后，可以用 MySQL 重建。</td></tr>
+<tr><td>模型输入<small>仅本次推理</small></td><td><code>ReasoningInput</code> 放系统提示、可选摘要、能放下的近期问答和当前问题。</td><td>此刻模型看见了什么？一次长提问可能把历史全部挤出本次输入。</td></tr>
+</tbody></table>
+<p class="note">这里的“短期”指同一个 sessionId 内的上下文。新建对话会换会话，当前代码不会跨会话检索用户偏好。48 小时是缓存的空闲寿命，MySQL 记录有独立的生命周期。</p>
+</section>
+<section id="request">
+<div class="label">02 &nbsp; / &nbsp; 请求主线</div>
+<h2>跟着一次追问，从 HTTP 走到 done</h2>
+<p>前端向 <code>POST /api/ask</code> 发送本轮问题。首次省略 <code>sessionId</code>，收到 <code>start</code> 后保存服务端分配的会话 ID。继续聊天沿用这个 ID，每个新问题换一个 <code>requestId</code>，同一次请求重试才复用原键。</p>
+<figure class="box">
+<div class="fig">图 1 &nbsp; / &nbsp; 正常生成路径 <button id="compact" aria-pressed="false">投屏精简图</button></div>
+<div class="flow">
+<div class="node dark"><b>QuestionController.ask → askStream</b><small>校验归属与请求键。成功的重复请求直接回放 start → done，以下只看需要生成的请求。</small></div>
+<div class="arrow">↓</div>
+<div class="node"><b>取得会话锁，登记 RUNNING</b><small>begin 在事务中创建或重启业务轮次，记录当前执行者。读取上轮留下的待确认标记（dirty），再写入本轮标记。</small></div>
+<div class="arrow">↓</div>
+<div class="node blue decision"><b>读取 MySQL 摘要，检查 Redis 快照</b><small>Redis 快照存在，且上轮没有留下 dirty 吗？</small></div>
+<div class="fork">
+<div class="piece green"><b>是 · 复用近期原文</b><small>清掉本进程旧快照，让框架重新读 Redis。</small></div>
+<div class="piece gold"><b>否 · 重建近期原文</b><small>查游标之后的成功轮次，按时间正序写回 Redis。</small></div>
+</div>
+<div class="arrow">↓</div>
+<div class="node"><b>裁剪缓存，发出 start</b><small>执行 compactHistory。客户端现在拿到了 sessionId。</small></div>
+<div class="arrow">↓</div>
+<div class="node gold"><b>RollingSummary.refresh · 尝试合并旧轮次</b><small>如果摘要游标前移，按新游标强制重建并再次裁剪近期原文。</small></div>
+<div class="arrow">↓</div>
+<div class="node blue"><b>ReActAgent → onReasoning → 主模型</b><small>按预算组装输入。正文分片转成 delta，框架在最终结果阶段写回 AgentState。</small></div>
+<div class="arrow">↓</div>
+<div class="node green"><b>收到 AgentResultEvent，提交完整回答</b><small>检查答案、租约与执行版本。MySQL 事务把本轮更新为 SUCCEEDED。</small></div>
+<div class="arrow">↓</div>
+<div class="node dark"><b>尝试裁剪缓存并清 dirty → 发出 done</b><small>流结束时释放会话锁。提交后缓存维护失败也可返回已持久化的答案。</small></div>
+</div>
+<figcaption>SSE 是服务端向客户端逐帧发送消息的方式。start 表示已开始，delta 是临时片段，done 带已提交的完整答案。若只收到部分内容，请按原键核对结果。</figcaption>
+</figure>
+<h3>框架和业务代码各做了什么？</h3>
+<p><code>AgentConfiguration</code> 建立单例 ReActAgent，挂载状态存储、冲突策略和预算中间件。<code>AgentRuntime</code> 为每次调用创建 RuntimeContext。框架按用户和会话读写状态，业务层负责判断缓存能否复用、处理摘要、控制输入和确认本轮成功。</p>
+<pre><i>// AgentConfiguration.agent · 关键配置节选</i>
+.stateStore(agentStateStore)
+.conflictPolicy(ConflictPolicy.FAIL)
+.middleware(tokenBudgetMiddleware)
+
+<i>// AgentRuntime.streamEvents · 摘要只随本次调用传递</i>
+RuntimeContext context = RuntimeContext.builder()
+        .userId(userId)
+        .sessionId(sessionId)
+        .build();
+if (summary != null) {
+    context.put(<em>TokenBudgetMiddleware.CONVERSATION_SUMMARY</em>, summary);
+}
+return agent.streamEvents(question, context);</pre>
+<h3>关键分支 · 摘要更新后，原文要不要重读？</h3>
+<pre><i>// ConversationServiceImpl.buildChunks · 摘要刷新后的分支</i>
+if (summary.throughTurnId() != previousSummary.throughTurnId()) {
+    restoreRecentState(sessionId, <em>true</em>, summary, lock);
+}
+return agentRuntime.streamEvents(FIXED_USER_ID, sessionId, question, summary.text());</pre>
+<p>这里的 <code>true</code> 表示强制重建。准备阶段拿到的是旧游标，摘要一旦推进，原文的起点也要跟着更新。即使 Redis 命中，也要按新边界再取一次，防止旧内容同时出现在摘要和原文中。</p>
+<div class="source">源码定位<a target="_blank" rel="noopener" href="../src/main/java/com/ai/agentlearning/controller/QuestionController.java">QuestionController.ask</a><a target="_blank" rel="noopener" href="../src/main/java/com/ai/agentlearning/service/impl/ConversationServiceImpl.java">ConversationServiceImpl.buildChunks</a><a target="_blank" rel="noopener" href="../src/main/java/com/ai/agentlearning/config/AgentConfiguration.java">AgentConfiguration.agent</a><a target="_blank" rel="noopener" href="../src/main/java/com/ai/agentlearning/agent/AgentRuntime.java">AgentRuntime.streamEvents</a></div>
+</section>
+<section id="restore">
+<div class="label">03 &nbsp; / &nbsp; 状态恢复</div>
+<h2>Redis 有值，为什么还要回查 MySQL？</h2>
+<p>设想用户已经看到半句回答，进程却在数据库提交前退出。Redis 可能比成功记录多出一轮。如果下次直接使用快照，模型就会把没完成的对话当成事实。</p>
+<figure class="box">
+<div class="fig">图 2 &nbsp; / &nbsp; dirty 如何保护下一轮</div>
+<div class="flow">
+<div class="node dark"><b>beginStateWrite · 一次 Lua 调用</b><small>校验锁令牌，记下旧标记是否存在，再用本轮令牌设置 dirty。返回的是旧值。</small></div>
+<div class="fork">
+<div class="piece green"><b>回答已提交，缓存收尾成功</b><small>finishStateWrite 核对锁与标记都属于本轮，删除 dirty。</small></div>
+<div class="piece gold"><b>未提交就中断，或提交后裁剪报错</b><small>保留 dirty。下一轮即使读到快照，也必须核对持久记录。</small></div>
+</div>
+<div class="arrow">↓</div>
+<div class="node blue"><b>下轮 restoreState 再做决定</b><small>仅 cached.isPresent() &amp;&amp; !rebuild 时复用。其余情况从 MySQL 重建。</small></div>
+</div>
+<figcaption>标记表示“快照还未确认”。上轮究竟成功与否由 turn.status 决定。默认标记寿命为状态 TTL 加最长持锁时间和单次租约，即 48 小时 5 分 15 秒。</figcaption>
+</figure>
+<h3>重建时挑哪些消息？</h3>
+<p>假设摘要已覆盖到 <code>turn.id = 101</code>，后面依次有 102 成功、103 中断、104 成功、105 正在生成。按下面的条件，数据库取回 104、102，Java 反转后展开成 <strong>问 102 → 答 102 → 问 104 → 答 104</strong>。本轮问题由框架另行追加。</p>
+<pre><i>-- findRecentSucceeded 的等价查询，参数用名称表示</i>
+SELECT id, user_message, answer FROM turn
+WHERE session_id = :sessionId
+  AND status = <em>'SUCCEEDED'</em> AND id &gt; :throughId
+ORDER BY id DESC
+LIMIT :maxTurns</pre>
+<p>默认 <code>maxTurns = 20 / 2 = 10</code>。重建后和本轮成功提交后都会调用 <code>compactHistory</code>。条数和 token 各算一次要丢多少条，取较大值，再向后找到 USER 开头，避免留下孤立回答。连最新完整问答也放不下时，允许清空完整历史。</p>
+<details><summary>代码细节 · 如何避免旧实例写坏新快照？</summary>
+<p>状态键采用 <code>agent-learning:state:{userId}/{sessionId}:agent_state</code> 的形式，花括号表示占位。TtlAgentStateStore 在命中和写入时为状态、版本与键集合续期。</p>
+<p>应用主动重建、裁剪时走 <code>saveOwned</code>。Lua 先核对锁令牌，再比对读取时的版本号，两者都匹配才能原子写入并递增版本。这种“版本没变才允许写”的做法叫 CAS。框架自动保存走 SDK 的版本 CAS，不能把主动写入的双重检查推断到所有写入路径。</p>
+<p>Redis 命中只省掉恢复原文的查询。会话归属、轮次登记、摘要读取以及开启摘要后的候选查询仍可能访问 MySQL。Redis 整体不可用时若无法取得会话锁，服务拒绝本次生成。</p></details>
+<div class="source">源码定位<a target="_blank" rel="noopener" href="../src/main/java/com/ai/agentlearning/concurrency/RedisLockService.java">RedisLockService.beginStateWrite</a><a target="_blank" rel="noopener" href="../src/main/java/com/ai/agentlearning/agent/AgentRuntime.java">AgentRuntime.restoreState</a><a target="_blank" rel="noopener" href="../src/main/java/com/ai/agentlearning/repository/TurnRepository.java">TurnRepository.findRecentSucceeded</a><a target="_blank" rel="noopener" href="../src/main/java/com/ai/agentlearning/config/TtlAgentStateStore.java">TtlAgentStateStore.saveOwned</a><a target="_blank" rel="noopener" href="../src/main/resources/redis/save-owned-state.lua">save-owned-state.lua</a></div>
+</section>
+<section id="summary">
+<div class="label">04 &nbsp; / &nbsp; 滚动摘要</div>
+<h2>第 1 轮滑出了窗口，订单号去了哪里？</h2>
+<p>沿用 2 轮原文窗口。第 3 轮提交后，Redis 只剩第 2、3 轮。此时第 1 轮的原文仍在 MySQL。到第 4 轮开始，<code>RollingSummary.plan</code> 才从数据库找出窗口外的成功问答，尝试把它合并到摘要。</p>
+<figure class="box">
+<div class="fig">图 3 &nbsp; / &nbsp; 第 4 轮提问时的数据变化</div>
+<div class="timeline" role="group" aria-label="第一轮压成摘要，第二、三轮保留原文，第四轮作为当前问题">
+<span></span><span class="th">第 1 轮</span><span class="th">第 2 轮</span><span class="th">第 3 轮</span><span class="th">第 4 轮</span>
+<b>MySQL 轮次</b><span class="blue">订单 A7291</span><span class="blue">杭州</span><span class="blue">收件人不变</span><span class="off">生成中</span>
+<b>Redis 原文</b><span class="off">已移出</span><span class="green span2">最近两轮完整问答</span><span class="off">待回答</span>
+<b>摘要刷新后</b><span class="gold">摘要覆盖</span><span class="off span3">游标之后，尚未归入摘要</span>
+<b>本次输入</b><span class="gold">含编号摘要</span><span class="green span2">第 2、3 轮原文</span><span class="dark">当前问题</span>
+</div>
+<figcaption>图中省略系统提示，并假设输入预算充足。第 4 轮提交后，Redis 再滑动一轮，留下第 3、4 轮。下一次刷新才会尝试合并第 2 轮。</figcaption>
+</figure>
+<h3>游标让摘要沿时间向前推进</h3>
+<p><code>memory_summary_through_id</code> 记录已纳入摘要的最后一条 <strong>turn.id 数字主键</strong>。业务标识 <code>turn_id</code> 是 UUID，用于标识同一轮的不同重试。把这两个字段混用会破坏先后顺序。</p>
+<figure class="box">
+<div class="fig">图 4 &nbsp; / &nbsp; RollingSummary.refresh 的决策过程</div>
+<div class="rail">
+<div class="piece blue"><b>① 从新往旧数</b><small>查游标后最近 N + 1 轮，按条数和历史 token 找到首个放不下的轮次。</small></div>
+<div class="arrow">→</div>
+<div class="piece gold"><b>② 从旧往新取</b><small>选取旧游标之后、截至该轮的成功原文。每批最多 8 轮。</small></div>
+<div class="arrow">→</div>
+<div class="piece"><b>③ 合并与校验</b><small>把上一版摘要和新增历史交给同一模型，再检查输出是否可用。</small></div>
+</div>
+<div class="arrow">↓</div>
+<div class="flow"><div class="node dark"><b>新摘要有效，且仍有写入资格吗？</b><small>持有租约，数据库里的当前轮次、执行次数和旧游标都要匹配。</small></div>
+<div class="fork">
+<div class="piece green"><b>写入成功 · 推进游标</b><small>正文与实际覆盖到的 id 一起保存，清零失败计数。按新游标重建原文，避免重复。</small></div>
+<div class="piece gold"><b>生成失败或更新未生效 · 保留旧版</b><small>游标保持原位。仍持锁可继续问答，若已失锁则主流程停止生成。</small></div>
+</div><div class="arrow">↓</div>
+<div class="node"><b>主流程复查租约，准备本轮模型输入</b></div></div>
+<figcaption>N 等于原文最多可保留的轮数。无溢出、关闭新摘要或处于冷却期时，直接沿用已有摘要。临时长问题挤出的原文不会单独触发摘要生成。</figcaption>
+</figure>
+<div class="callout warn"><strong>可能出现短暂的信息缺口。</strong>如果这次摘要超时，第 1 轮既已离开原文窗口，又没被新摘要覆盖。页面仍能查到 A7291，模型却可能看不到它。关键编号应回查可信业务数据或请用户确认。</div>
+<details><summary>生成摘要的成本、质量门槛和退避策略</summary>
+<ul>
+<li>摘要模型默认最多等待 8 秒，计入本轮 2 分钟生成时限。首个候选过长时，尝试保留首尾并标注省略。仍装不下则本次不推进。</li>
+<li>空白、特定占位文案、输出截断或正文超过 512 token 会被拒绝。新正文还须短于旧摘要加本批问答正文 token 总量的 70%。这个条件只能测压缩效果，无法证明内容准确。</li>
+<li>生成或校验失败且仍持锁时尝试记录失败。默认连续 3 次后冷却 1 小时。候选读取异常和输入过大各有独立指标，不能都算作一次生成失败。</li>
+</ul></details>
+<div class="source">源码定位<a target="_blank" rel="noopener" href="../src/main/java/com/ai/agentlearning/agent/RollingSummary.java">RollingSummary.plan</a><a target="_blank" rel="noopener" href="../src/main/java/com/ai/agentlearning/agent/RollingSummary.java">RollingSummary.validate</a><a target="_blank" rel="noopener" href="../src/main/java/com/ai/agentlearning/repository/ConversationSessionRepository.java">ConversationSessionRepository.saveSummary</a><a target="_blank" rel="noopener" href="../src/main/java/com/ai/agentlearning/service/impl/ConversationServiceImpl.java">ConversationServiceImpl.restoreRecentState</a></div>
+</section>
+<section id="input">
+<div class="label">05 &nbsp; / &nbsp; 模型输入</div>
+<h2>缓存有两轮原文，这次会全发给模型吗？</h2>
+<p><code>compactHistory</code> 管的是下轮可复用的 Redis 快照。<code>TokenBudgetMiddleware.onReasoning</code> 在模型调用前再算一遍，只替换本次的 <code>ReasoningInput</code>。本轮问题越长，能留给历史的空间就越少。</p>
+<figure class="box">
+<div class="fig">图 5 &nbsp; / &nbsp; 本次输入的选择顺序</div>
+<div class="rail">
+<div class="piece dark"><b>先留必需项</b><small>系统提示和本轮问题优先。当前工程无工具定义。</small></div>
+<div class="arrow">→</div>
+<div class="piece gold"><b>摘要能放下吗？</b><small>能就整条保留，放不下就跳过摘要。</small></div>
+<div class="arrow">→</div>
+<div class="piece blue"><b>从最近一轮倒推</b><small>每次加入一对问答，遇到放不下的就停止。</small></div>
+<div class="arrow">→</div>
+<div class="piece green"><b>整包再计数</b><small>超限则拒绝调用主模型，否则按时间正序发送。</small></div>
+</div>
+<figcaption>发给模型的顺序为 SYSTEM → 摘要（ASSISTANT）→ 近期问答（旧到新）→ 当前 USER。摘要带“较早对话的摘要，仅用于理解历史背景”前缀，避免把它当成系统指令。</figcaption>
+</figure>
+<p><strong>历史可用额度</strong> = min（历史上限，整包输入上限 − 系统提示 − 当前问题 − 工具定义）。摘要和近期原文共享这笔额度。</p>
+<h3>现场演示 · 把这次追问变长</h3>
+<p>token 是模型处理文本的计量单位。这里用便于心算的示例数字，假设总输入上限 1,000，历史上限 700，系统提示 100，摘要 120，第 2 轮 300，第 3 轮 200。所有数字都含消息开销。</p>
+<div class="box" id="lab">
+<div class="between"><label for="question"><b>本轮问题长度</b></label><output id="tokens" for="question">200 token</output></div>
+<input type="range" min="50" max="950" value="200" step="10" id="question">
+<div class="controls" aria-label="切换示例">
+<button data-n="200" aria-pressed="true">两轮都保留</button><button data-n="550">只留最近一轮原文</button><button data-n="700">摘要占先</button><button data-n="800">空历史</button><button data-n="950">问题超限</button>
+</div>
+<div class="mono" id="formula">历史预算 = min(700, 1000 − 100 − 200) = 700</div>
+<div class="meter" aria-hidden="true"><span style="width:30%"></span><span style="width:12%"></span><span style="width:50%"></span></div>
+<div class="legend"><span><i style="background:var(--ink)"></i>必需项 <b id="base">300</b></span><span><i style="background:#db8b24"></i>摘要 <b id="sum">120</b></span><span><i style="background:#3e7cca"></i>原文 <b id="raw">500</b></span><span>整包 <b id="total">920</b> / 1,000</span></div>
+<div aria-live="polite"><div id="result">系统提示 → 摘要 → 第 2 轮 → 第 3 轮 → 本轮问题</div>
+<div id="why">摘要占用 120，剩下 580。按先新后旧的顺序，两轮问答都能放下。</div></div>
+</div>
+<p><strong>试试 700 token 的问题。</strong>此时只剩 200，恰好能放下第 3 轮。但代码先保留 120 的摘要，剩下 80 放不下最新一轮，于是模型能看见编号，可能看不到“收件人保持不变”。这是当前优先级带来的取舍。</p>
+<details><summary>实际配置 · 计数误差和特殊输入</summary>
+<p>默认 <code>maxInputTokens = 32000</code>，<code>maxHistoryTokens = 24000</code>。用 jtokkit 和 <code>cl100k_base</code> 计文本，每条消息另加 8 token，当前 <code>countTools</code> 返回 0。模型编码不同，估算可能有偏差，部署前需要用真实用量校准，并另留输出空间。主模型默认最多输出 1,024 token。</p>
+<p>中间件检查 SYSTEM 前缀、成对的 USER / ASSISTANT 和末尾 USER。角色结构不匹配时跳过历史裁剪和摘要注入，预算开启时仍做整包检查。关闭 token 预算时，普通问答仍可注入摘要，Redis 条数上限也继续生效。</p>
+</details>
+<div class="source">源码定位<a target="_blank" rel="noopener" href="../src/main/java/com/ai/agentlearning/token/TokenBudgetMiddleware.java">TokenBudgetMiddleware.fitHistory</a><a target="_blank" rel="noopener" href="../src/main/java/com/ai/agentlearning/token/TokenCounter.java">TokenCounter.countMessages</a><a target="_blank" rel="noopener" href="../src/main/java/com/ai/agentlearning/agent/AgentRuntime.java">AgentRuntime.compactHistory</a><a target="_blank" rel="noopener" href="../src/main/resources/application.yml">application.yml</a></div>
+</section>
+<section id="failure">
+<div class="label">06 &nbsp; / &nbsp; 故障处理</div>
+<h2>用户没收到 done，能直接再问一次吗？</h2>
+<p>同样是连接断开，可能发生在提交前，也可能发生在答案已保存之后。客户端应保存原问题和 <code>requestId</code>，使用相同内容重试。服务端以用户和请求键查重，首帧丢失时也能找回原会话。</p>
+<figure class="box">
+<div class="fig">图 6 &nbsp; / &nbsp; 原键重试时看哪一行</div>
+<div class="flow"><div class="node dark"><b>lookup · 校验会话归属、请求键和内容</b><small>同键改题或换到其他已有且有权访问的会话，返回 409 REQUEST_CONFLICT。</small></div></div>
+<div class="arrow">↓</div>
+<div class="rail">
+<div class="piece green"><b>SUCCEEDED</b><small>直接回放 start → done。没有 delta，也无需再次请求模型。</small></div>
+<div class="piece blue"><b>RUNNING</b><small>返回 409 SESSION_BUSY。等原处理结束后再用原键核对。</small></div>
+<div class="piece gold"><b>FAILED / INTERRUPTED</b><small>没有后续成功轮次时可原行重试，attempt_no 加一。否则需作为新问题提交。</small></div>
+</div>
+<figcaption>不传 requestId 就没有请求去重。即便提供了键，失败后重新执行仍可能再次调用模型，业务轮次去重无法保证只计费一次。</figcaption>
+</figure>
+<h3>三道检查分别保护什么？</h3>
+<ol>
+<li><strong>Redis 会话锁控制并发。</strong>同一会话一次只放行一个持锁者。默认租约 15 秒，定期续租，最长持有配置 5 分钟。失锁会通知正在生成的流停止。</li>
+<li><strong>Redis 版本保护快照。</strong>读取到版本 7，只能以 7 为预期版本提交。另一个实例已经写成 8 时，本次写入失败。应用主动重建和裁剪还会校验锁令牌。</li>
+<li><strong>MySQL 执行版本保护最终答案。</strong>同一 <code>turn_id</code> 的第 2 次尝试开始后，第 1 次的迟到结果即使返回也不能覆盖它。事务检查会话的活动轮次和次数、锁归属，以及轮次仍为 RUNNING 且执行次数匹配。</li>
+</ol>
+<h3>线上遇到这些现象，先看什么？</h3>
+<table>
+<thead><tr><th>现象</th><th>代码如何处理</th><th>排查与操作</th></tr></thead>
+<tbody>
+<tr><td>首帧前失败</td><td>会话忙或恢复时版本冲突可返回 HTTP 409。获取锁时 Redis 不可用可返回 503。</td><td>先区分可重试的忙碌和须换键的内容冲突。锁服务故障恢复后再退避重试。</td></tr>
+<tr><td>收到部分 delta 后失败</td><td>生成超时等异常走 SSE error，尝试置 FAILED。收到取消信号时尝试置 INTERRUPTED。</td><td>丢弃未确认片段。若进程崩溃导致 RUNNING 残留，默认每分钟扫描，回收启动超过 10 分钟的旧执行。</td></tr>
+<tr><td>问题本身太长</td><td>输入预算仍超限时，主调用前拒绝。当前路径已发 start，流内返回 error。</td><td>缩短问题并换新键。DTO 还会在首帧前校验问题最多 8,000 个字符，字符数与 token 数不同。</td></tr>
+<tr><td>已收到 done，下一轮却重建</td><td>MySQL 已提交，裁剪 Redis 抛错，dirty 留下。下轮重建时会读到这轮答案。</td><td>查提交后的警告日志和缓存状态。已成功的请求可以原键回放。</td></tr>
+</tbody></table>
+<div class="source">源码定位<a target="_blank" rel="noopener" href="../src/main/java/com/ai/agentlearning/service/impl/TurnTransactionServiceImpl.java">TurnTransactionServiceImpl.completeTurn</a><a target="_blank" rel="noopener" href="../src/main/java/com/ai/agentlearning/repository/TurnRepository.java">TurnRepository.finish</a><a target="_blank" rel="noopener" href="../src/main/java/com/ai/agentlearning/service/impl/ConversationServiceImpl.java">ConversationServiceImpl.commitAnswer</a><a target="_blank" rel="noopener" href="../src/main/java/com/ai/agentlearning/service/impl/TurnSweeperImpl.java">TurnSweeperImpl.sweep</a></div>
+</section>
+<section id="proof">
+<div class="label">07 &nbsp; / &nbsp; 验证与复盘</div>
+<h2>怎么证明模型收到了正确的历史？</h2>
+<p>只看模型最后有没有答对，很难区分是历史没传、摘要遗漏，还是模型理解错误。建议分别检查 <strong>MySQL 成功轮次、Redis 原文快照、传给模型的消息列表</strong>，再比对最终答案。</p>
+<h3>现场走读 · 在 IDE 中追踪一轮对话</h3>
+<ol>
+<li>在本地隔离环境把 <code>AGENT_MAX_HISTORY_MESSAGES</code> 设置为 <code>4</code>，开启摘要。用同一会话提交开篇前三个问题，每轮等到 done。为便于观察摘要，可在第 1 轮多写几句虚构背景，让压缩收益达到门槛。</li>
+<li>发出第 4 轮，在 <code>RollingSummary.plan</code> 查看 <code>newest</code>、<code>kept</code> 和 <code>cutoff</code>。若前三轮成功且未触发 token 裁剪，应保留最近两轮，候选为第 1 轮。</li>
+<li>查看 <code>buildChunks</code> 中新旧摘要游标。如果未推进，先查摘要失败原因。再在 <code>onReasoning</code> 的 <code>next.apply</code> 前查看消息顺序与订单号是否存在。</li>
+<li>在 <code>commitAnswer</code> 返回前核对成功轮次和缓存。预期成功记录有 4 行，缓存只保留第 3、4 轮。重放第 4 轮原请求，应只收到 start 和 done。</li>
+</ol>
+<div class="callout"><strong>无需外部模型也能验证消息结构。</strong>运行下列测试，把断点放在 <code>realAgentScopeReceivesSummaryWithoutWritingItAsAnotherTurn</code> 的模拟模型入口。这里使用真实 ReActAgent、内存状态存储和模拟模型，关闭了 token 预算，专门验证摘要注入与状态隔离。</div>
+<pre>mvn -Dtest=TokenBudgetMiddlewareTest,RollingSummaryTest,AgentRuntimeCompactionTest,ConversationServiceImplStateWriteTest test</pre>
+<h3>本次核验与已有证据</h3>
+<p>在源码版本 <code>87de468</code> 下使用 JDK 21 执行 <code>mvn -o test</code>，共 <strong>35 项通过，0 失败，0 跳过</strong>。下面列出适合现场阅读的测试。</p>
+<table>
+<thead><tr><th>验证目标</th><th>可打开的测试类</th><th>关键断言</th></tr></thead>
+<tbody>
+<tr><td>整轮裁剪</td><td><a target="_blank" rel="noopener" href="../src/test/java/com/ai/agentlearning/agent/AgentRuntimeCompactionTest.java">AgentRuntimeCompactionTest</a></td><td>按 USER 边界裁剪。最新完整轮次过大时可清空。</td></tr>
+<tr><td>摘要进度</td><td><a target="_blank" rel="noopener" href="../src/test/java/com/ai/agentlearning/agent/RollingSummaryTest.java">RollingSummaryTest</a></td><td>只推进到已覆盖成功轮次，模型失败保留旧版，失锁不写。</td></tr>
+<tr><td>输入与快照</td><td><a target="_blank" rel="noopener" href="../src/test/java/com/ai/agentlearning/token/TokenBudgetMiddlewareTest.java">TokenBudgetMiddlewareTest</a></td><td>输入可见摘要，保存的状态仍只有原始问答。</td></tr>
+<tr><td>失败恢复</td><td><a target="_blank" rel="noopener" href="../src/test/java/com/ai/agentlearning/service/impl/ConversationServiceImplStateWriteTest.java">ConversationServiceImplStateWriteTest</a></td><td>准入拒绝、分片后异常和取消都保留 dirty。</td></tr>
+<tr><td>迟到提交</td><td><a target="_blank" rel="noopener" href="../src/test/java/com/ai/agentlearning/service/impl/TurnLifecycleTest.java">TurnLifecycleTest</a></td><td>旧执行即使本地认为还持有租约，也无法提交。</td></tr>
+</tbody></table>
+<p class="note">仓库的<a href="turn-request-e2e-report.md">轮次与请求幂等自测报告</a>另有双实例并发、真实 Redis 冷恢复、摘要游标前移和断流重试记录。本次文档核验复跑了项目测试，未重新执行报告中的外部模型和双实例实验。开篇订单号为讲解用例。</p>
+<details><summary>排障速查 · 哪些指标容易误读？</summary>
+<p><code>agent.memory.compaction</code> 观察实际裁剪和无法定位问答边界的情况。<code>agent.memory.summary</code> 区分 saved、failed、read_failed 和 input_too_large。</p>
+<p><code>agent.token.admission</code> 的 <code>history_trimmed</code> 由消息列表引用是否变化决定。仅注入摘要也可能使它增加，不能直接当作丢弃原文的次数。需要结合输入前后的轮数、token 数和摘要命中情况判断。</p>
+</details>
+<h3>上线前还需补齐</h3>
+<ul>
+<li><strong>用户隔离。</strong>当前使用固定身份 <code>agent-learning-user</code>。多用户上线前需从可信认证上下文获取身份，验证跨用户读取、重试、删除和缓存隔离。</li>
+<li><strong>记忆质量。</strong>用脱敏样本检查编号、约束和更正信息的保留率，覆盖摘要失败与预算不足。高影响操作应回查业务系统确认事实。</li>
+<li><strong>容量和故障演练。</strong>按目标模型校准 token 误差，测量长会话首字延迟、摘要成本与数据库压力。演练租约丢失、Redis 故障切换和提交后断连，核对恢复结果。</li>
+</ul>
+<h3>最后，留三道题给团队</h3>
+<details><summary>第 4 轮只发了当前问题，下一轮还能拿到第 3 轮吗？</summary><p>可以，前提是第 3 轮仍在可用窗口内。中间件的临时裁剪不修改 Redis。最终能否带上还取决于提交后的缓存裁剪和下一轮预算。</p></details>
+<details><summary>Redis 有一轮完整问答，MySQL 对应行却是 FAILED，怎么办？</summary><p>正常失败路径会留下 dirty，下一次生成时忽略这份快照，用游标后的成功记录重建。如果标记异常丢失，命中路径不会逐轮对账，需要排查缓存一致性。</p></details>
+<details><summary>第 4 轮回答失败，为什么摘要游标可能已经推进？</summary><p>摘要在主模型调用前独立保存，覆盖的是更早的成功轮次。第 4 轮失败不会自动撤销先前成功的摘要更新，也不会让失败轮次进入摘要。</p></details>
+<footer class="between note"><span>agent-learning · 87de468 · 2026-12-13</span><a href="#top">回到开头 ↑</a></footer>
+<p class="note">正文、流程图与演示可离线使用。源码链接按项目目录相对定位，单独转发 HTML 时可按类名和方法名在 IDE 中查找。</p>
+</section>
+</main></div>
+<script>
+const byId = id => document.getElementById(id);
+byId('compact').onclick=()=>{
+  const fig=byId('compact').closest('figure');
+  const on=fig.classList.toggle('brief');
+  byId('compact').setAttribute('aria-pressed',String(on));
+  byId('compact').textContent=on?'显示详细图':'投屏精简图';
+  fig.scrollIntoView({block:'start'});
+};
+const slider = byId('question');
+const presets = [...document.querySelectorAll('[data-n]')];
+function calculate() {
+  const n = Number(slider.value);
+  const base = 100 + n;
+  const budget = Math.min(700,1000-base);
+  const sum = budget >= 120 ? 120 : 0;
+  let left = budget - sum, raw = 0;
+  const kept = [];
+  for (const [label,cost] of [['第 3 轮',200],['第 2 轮',300]]) {
+    if (cost > left) break;
+    left -= cost;
+    raw += cost;
+    kept.unshift(label);
+  }
+  byId('tokens').textContent = n + ' token';
+  byId('formula').textContent = '历史预算 = min(700, 1000 − 100 − '+n+') = '+budget;
+  const total = base + raw + sum;
+  for (const [key,v] of Object.entries({base,sum,raw,total})) byId(key).textContent = v;
+  document.querySelectorAll('.meter span').forEach((el,i)=>el.style.width=Math.min(100,[base,sum,raw][i]/10)+'%');
+  byId('result').classList.toggle('reject',budget<0);
+  byId('result').textContent = budget<0 ? '拒绝主模型调用 · 必需项已超出 '+(-budget)+' token' :
+     ['系统提示',...(sum?['摘要']:[]),...kept,'本轮问题'].join(' → ');
+  byId('why').textContent = budget<0 ? '即使移除全部历史，整包仍然超限。请缩短问题。' :
+    (sum ? '摘要占用 120，剩下 '+(budget-sum)+'。' : '摘要放不下，本轮跳过。') +
+    (kept.length===2?'两轮原文都能放下。':kept.length===1?'保留第 3 轮后还剩 '+left+'，第 2 轮需要 300。':'最新一轮需要 200，原文全部退出本次输入。');
+  presets.forEach(b=>b.setAttribute('aria-pressed',String(+b.dataset.n===n)));
+}
+presets.forEach(b=>b.onclick=()=>{slider.value=b.dataset.n;calculate()});
+slider.oninput=calculate;
+calculate();
+const panels=[...document.querySelectorAll('details')];
+const expanded=()=>panels.every(el=>el.open);
+const updateButton=()=>byId('expand').textContent=expanded()?'收起全部细节':'展开全部细节';
+byId('expand').onclick=()=>{const open=!expanded();panels.forEach(el=>el.open=open)};
+panels.forEach(el=>el.addEventListener('toggle',updateButton));
+let saved;
+window.addEventListener('beforeprint',()=>{saved=panels.map(el=>el.open);panels.forEach(el=>el.open=true)});
+window.addEventListener('afterprint',()=>{if(saved)panels.forEach((el,i)=>el.open=saved[i])});
+const links=[...document.querySelectorAll('nav a')];
+function updateScroll(){
+  const max=document.documentElement.scrollHeight-innerHeight;
+  byId('progress').style.width=(max>0?scrollY/max*100:0)+'%';
+  const current=links.filter(a=>document.querySelector(a.hash).getBoundingClientRect().top<145).pop()||links[0];
+  links.forEach(a=>a.classList.toggle('active',a===current));
+}
+addEventListener('scroll',updateScroll,{passive:true});addEventListener('resize',updateScroll);updateScroll();
+</script>
+</body>
+</html>
