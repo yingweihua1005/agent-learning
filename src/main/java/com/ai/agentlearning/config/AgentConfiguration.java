@@ -1,0 +1,80 @@
+package com.ai.agentlearning.config;
+
+import com.ai.agentlearning.memory.ContextRecoveryMiddleware;
+import com.ai.agentlearning.memory.GuardedCompactionMiddleware;
+import com.ai.agentlearning.token.InputTokenBudgetMiddleware;
+import io.agentscope.core.ReActAgent;
+import io.agentscope.core.model.GenerateOptions;
+import io.agentscope.core.state.AgentStateStore;
+import io.agentscope.extensions.model.openai.OpenAIChatModel;
+import io.agentscope.extensions.redis.state.RedisAgentStateStore;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+
+/**
+ * Agent 装配：一个模型 + 一个挂了短期记忆中间件链的 ReActAgent。
+ *
+ * <p>中间件按 SDK 语义执行（order 越大越先执行）：
+ * 冷启动恢复(5) → 收益守卫压缩(4) → 输入 token 准入(0)。
+ * 会话状态由 {@link RedisAgentStateStore} 持久化——摘要消息与最近几轮原文同处一个 Redis key。
+ */
+@Configuration
+public class AgentConfiguration {
+
+    /**
+     * 模型 Bean：兼容 OpenAI 协议的聊天模型，流式输出供 SSE 接口使用。
+     *
+     * @param properties 模型端点与生成参数配置
+     * @return 流式 OpenAI 兼容模型客户端
+     */
+    @Bean
+    OpenAIChatModel chatModel(AgentProperties properties) {
+        return OpenAIChatModel.builder()
+                // 调用模型服务所需的 API 密钥；从配置绑定读取，避免把密钥写进代码。
+                .apiKey(properties.apiKey())
+                // 模型服务的 API 根地址；可以是 OpenAI，也可以是兼容 OpenAI 协议的服务商地址。
+                .baseUrl(properties.baseUrl())
+                // 服务商识别的模型 ID；决定本次请求具体使用哪个模型。
+                .modelName(properties.model())
+                // 开启流式输出：模型边生成边返回分片，AgentScope 把分片转成事件流，
+                // 再由业务层翻译成 SSE 的 delta 事件推给前端。
+                .stream(true)
+                // 限制模型本次「生成内容」的最大 token 数，不是输入上下文长度。
+                .generateOptions(GenerateOptions.builder()
+                        .maxCompletionTokens(properties.maxCompletionTokens())
+                        .build())
+                .build();
+    }
+
+    /**
+     * Agent Bean：挂上 Redis 状态存储与短期记忆中间件链。
+     *
+     * <p>stateStore 决定会话状态（上下文 + 摘要）存到哪里；middleware 决定每轮推理前
+     * 如何恢复、压缩与准入。三个中间件作为方法参数注入（而非配置类字段），避免配置类与
+     * 中间件之间形成 Bean 循环依赖。注册顺序与执行顺序解耦，SDK 按各自 order 排序。
+     *
+     * @param chatModel         模型客户端
+     * @param agentStateStore   会话状态存储（Redis）
+     * @param contextRecovery   冷启动恢复中间件（order=5）
+     * @param guardedCompaction 压缩守卫中间件（order=4）
+     * @param inputTokenBudget  输入 token 准入中间件（order=0）
+     * @return 挂好中间件链的 ReActAgent
+     */
+    @Bean
+    ReActAgent agent(OpenAIChatModel chatModel, AgentStateStore agentStateStore,
+            ContextRecoveryMiddleware contextRecovery, GuardedCompactionMiddleware guardedCompaction,
+            InputTokenBudgetMiddleware inputTokenBudget) {
+        return ReActAgent.builder()
+                .name("learning-agent")
+                .sysPrompt("你是一个简洁、准确的问答助手。")
+                .model(chatModel)
+                // 会话状态落 Redis：摘要消息与最近原文同一个 key。
+                .stateStore(agentStateStore)
+                // 短期记忆中间件链（业务中间件执行序：恢复 5 → 压缩守卫 4 → token 准入 0；
+                // SDK 还会在这批之前前置一个 GracefulShutdownMiddleware(1)，详见 ContextRecoveryMiddleware 的 order() 说明）。
+                .middleware(contextRecovery)//恢复的是会话上下文。从 MySQL turn 表里已完成的问答轮次，重建 Redis 里丢失的 AgentState.context（也就是模型下一轮要看到的历史消息）。恢复的数据只做裁剪（丢旧轮），不做压缩（压成摘要）
+                .middleware(guardedCompaction)// 会话内压缩守卫中间件。压缩的是会话摘要。如果会话摘要太长，就压缩会话摘要，把旧轮次的摘要删除。
+                .middleware(inputTokenBudget)
+                .build();
+    }
+}

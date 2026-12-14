@@ -5,7 +5,7 @@ spring:
   application:
     name: agent-learning
   datasource:
-    url: ${AGENT_DB_URL:jdbc:mysql://localhost:3306/agent_learning_short_term?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai}
+    url: ${AGENT_DB_URL:jdbc:mysql://localhost:3306/agent_learning?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai}
     username: ${AGENT_DB_USERNAME:root}
     password: ${AGENT_DB_PASSWORD:}
     driver-class-name: com.mysql.cj.jdbc.Driver
