@@ -32,10 +32,13 @@ agent:
       # 恢复注入的 token 硬预算；留空回落到 compaction.keep-tokens。
       # recovery-max-tokens: 8000
     compaction:
-      # 对话 token 超过该值即触发压缩；压缩后保留最近原文的 token 带宽。
+      # 对话 token 超过该值即触发压缩；压缩后保留最近原文的 token 带宽。对话部分（不含 system、不含 tools），这个值是指去掉 system 消息后的整个对话部分的 token 数，触发条件是 ≥ 32000
+      #：是"system 之外的全部对话内容"，不只是历史原文。一旦它 ≥ 32000，就把较早的部分压成摘要，最近原文按 keepTokens=8000 保留
+     #触发 ≠ 一定压缩提交：达到 32000 只是触发压缩器跑一次，结果还要过 G2 收益守卫（压缩后必须省够 30%），省不够就整轮拒绝、原文不动
       trigger-tokens: 32000
+      #keepTokens 控制的不是"摘要长度"，而是"压缩后保留的最近原文（tail）长度".没有专门的摘要长度参数
       keep-tokens: 8000
-      # 收益守卫：压缩后 token 必须小于原 token ×(1 - min-shrink-ratio)。
+      # 收益守卫：压缩后 token 必须小于原 token ×(1 - min-shrink-ratio)。如果压缩后 token 大于0.7*原token，则压缩失败。即至少要压3成才允许压缩，否则放弃，用原文
       min-shrink-ratio: 0.30
       # 连续摘要失败达到该次数后熔断本会话自动压缩，计数在 Redis 跨实例共享。
       max-consecutive-failures: 3

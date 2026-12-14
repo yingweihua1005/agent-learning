@@ -74,7 +74,7 @@ public class AgentConfiguration {
                 // SDK 还会在这批之前前置一个 GracefulShutdownMiddleware(1)，详见 ContextRecoveryMiddleware 的 order() 说明）。
                 .middleware(contextRecovery)//恢复的是会话上下文。从 MySQL turn 表里已完成的问答轮次，重建 Redis 里丢失的 AgentState.context（也就是模型下一轮要看到的历史消息）。恢复的数据只做裁剪（丢旧轮），不做压缩（压成摘要）
                 .middleware(guardedCompaction)// 会话内压缩守卫中间件。压缩的是会话摘要。如果会话摘要太长，就压缩会话摘要，把旧轮次的摘要删除。
-                .middleware(inputTokenBudget)
+                .middleware(inputTokenBudget)// 在模型推理前对完整输入做 token 准入,输入 token 准入中间件。如果用户输入太长，就拒绝服务。
                 .build();
     }
 }

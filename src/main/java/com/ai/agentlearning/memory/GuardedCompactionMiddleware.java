@@ -188,10 +188,10 @@ public class GuardedCompactionMiddleware implements MiddlewareBase {
                     // 同步替换本次 ReasoningInput，让本轮后续环节与下一轮都看到压缩后的上下文。
                     List<Msg> newMessages = new ArrayList<>();
                     if (sys != null) {
-                        newMessages.add(sys);
+                        newMessages.add(sys);// 添加 system 消息
                     }
                     newMessages.addAll(compacted);
-                    return next.apply(new ReasoningInput(newMessages, input.tools(), input.options()));
+                    return next.apply(new ReasoningInput(newMessages, input.tools(), input.options()));// 添加提问消息和tools
                 }));
     }
 
@@ -206,8 +206,9 @@ public class GuardedCompactionMiddleware implements MiddlewareBase {
      */
     String guard(int originalTokens, List<Msg> compacted) {
         // G1：找到摘要消息，正文非空且非 SDK 占位串。
-        Msg summaryMsg = null;
-        for (Msg msg : compacted) {
+        Msg summaryMsg = null;//记录摘要压缩消息
+        for (Msg msg : compacted) {//遍历压缩后的消息列表
+            //SUMMARY_MSG_NAME = "__compaction_summary__";即摘要压缩的key
             if (ConversationCompactor.SUMMARY_MSG_NAME.equals(msg.getName())) {
                 summaryMsg = msg;
                 break;
@@ -216,6 +217,7 @@ public class GuardedCompactionMiddleware implements MiddlewareBase {
         if (summaryMsg == null) {
             return "no_summary_message";
         }
+        // G1.1：摘要消息正文。
         String summaryText = summaryMsg.getTextContent() == null ? "" : summaryMsg.getTextContent().strip();
         if (summaryText.isEmpty()) {
             return "empty_summary";
@@ -224,11 +226,13 @@ public class GuardedCompactionMiddleware implements MiddlewareBase {
                 || summaryText.contains(PLACEHOLDER_FAILED_PREFIX)) {
             return "placeholder_summary";
         }
-        // G2：压缩后必须确实收缩（压后 token < 原 token ×(1 - minShrinkRatio)）。
+        // G2：压缩后的token数（压后 token < 原 token ×(1 - minShrinkRatio)）。
         int compactedTokens = TokenCounterUtil.calculateToken(compacted);
+        // 计算最小允许的 token 数，即原 token 数减去最小收缩比例，比如 minShrinkRatio=0.2表示至少收缩 20%，用原始 token 数计算*0.8（1-minShrinkRatio），如果压缩后都超过了最小允许的 token 数，则拒绝压缩。
         int minAllowed = (int) Math.ceil(originalTokens * (1.0 - properties.getCompaction().getMinShrinkRatio()));
+        // G2.1：压缩后 token 数大于等于最小允许的 token 数，则放弃压缩，不压了，用原文。
         if (compactedTokens >= minAllowed) {
-            return "no_shrink";
+            return "no_shrink";//未压缩
         }
         // G3 已在入口前置检查，此处不重复。
         return null;
