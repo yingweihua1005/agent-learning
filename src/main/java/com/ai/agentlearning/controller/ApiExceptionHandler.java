@@ -1,6 +1,7 @@
 package com.ai.agentlearning.controller;
 
 import com.ai.agentlearning.exception.InputTokenBudgetExceededException;
+import com.ai.agentlearning.exception.RequestConflictException;
 import java.util.Map;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -37,6 +38,21 @@ public class ApiExceptionHandler {
     @ExceptionHandler(IllegalArgumentException.class)
     public ResponseEntity<Map<String, String>> handleInvalidArgument(IllegalArgumentException exception) {
         return error(HttpStatus.BAD_REQUEST, exception.getMessage() == null ? "请求参数无效" : exception.getMessage());
+    }
+
+    /**
+     * 将记忆版本冲突作为 HTTP 409 返回。
+     *
+     * <p>长期记忆管理面用 {@code revision} 做乐观锁：用户看到的界面版本与当前不一致时，
+     * 继续提交会覆盖别人（或后台蒸馏）刚写入的新数据。返回 409 让前端刷新后重新确认，
+     * 而不是静默丢弃或静默覆盖。
+     *
+     * @param exception 记忆版本冲突异常
+     * @return 409 响应
+     */
+    @ExceptionHandler(RequestConflictException.class)
+    public ResponseEntity<Map<String, String>> handleConflict(RequestConflictException exception) {
+        return error(HttpStatus.CONFLICT, exception.getMessage());
     }
 
     /**

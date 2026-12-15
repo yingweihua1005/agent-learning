@@ -15,7 +15,7 @@
     <artifactId>agent-learning</artifactId>
     <version>0.1.0-SNAPSHOT</version>
     <name>agent-learning</name>
-    <description>AgentScope Java 2：会话内短期记忆（压缩摘要写回 Redis 的同一 AgentState）</description>
+    <description>AgentScope Java 2：会话内短期记忆（压缩摘要写回 Redis 的同一 AgentState）+ 跨会话长期记忆</description>
 
     <properties>
         <java.version>21</java.version>
@@ -89,6 +89,28 @@
             <groupId>com.mysql</groupId>
             <artifactId>mysql-connector-j</artifactId>
             <scope>runtime</scope>
+        </dependency>
+
+        <!-- 长期记忆：迁移脚本由 Flyway 管理，保证表结构与代码同步演进 -->
+        <dependency>
+            <groupId>org.flywaydb</groupId>
+            <artifactId>flyway-core</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.flywaydb</groupId>
+            <artifactId>flyway-mysql</artifactId>
+        </dependency>
+        <!-- 长期记忆注入预算按 token 计量，与 jtokkit 口径一致 -->
+        <dependency>
+            <groupId>com.knuddels</groupId>
+            <artifactId>jtokkit</artifactId>
+            <version>1.1.0</version>
+        </dependency>
+        <!-- MyBatis-Plus 分页与条件构造的解析器依赖 -->
+        <dependency>
+            <groupId>com.baomidou</groupId>
+            <artifactId>mybatis-plus-jsqlparser</artifactId>
+            <version>${mybatis-plus.version}</version>
         </dependency>
 
         <dependency>

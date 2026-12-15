@@ -1,5 +1,6 @@
 package com.ai.agentlearning.agent;
 
+import com.ai.agentlearning.memory.MemoryRun;
 import io.agentscope.core.ReActAgent;
 import io.agentscope.core.agent.RuntimeContext;
 import io.agentscope.core.event.AgentEvent;
@@ -15,6 +16,11 @@ import reactor.core.publisher.Flux;
  * 短期记忆的读写（冷启动恢复、压缩写回）全部由挂在 Agent 上的中间件完成，
  * 它们通过 {@code RuntimeContext} 里的 userId + sessionId 定位同一份 AgentState，
  * 因此这里必须保证「每一轮都用同一套身份标识」，否则中间件读到的就不是同一份状态。
+ *
+ * <p><b>长期记忆的传递方式</b>：{@link MemoryRun} 是仅本轮可见的运行时对象，
+ * 通过 {@code RuntimeContext} 传给中间件与工具——工具从 context 取它来提交候选，
+ * 中间件从 context 取它来注入历史事实。这样做而不是让中间件各自去查库，
+ * 是为了让「本轮看到的记忆快照」在整条链路上保持一致。
  */
 @Component
 public class AgentRuntime {
@@ -34,15 +40,20 @@ public class AgentRuntime {
      * @param userId    用户标识，用于隔离 AgentState 命名空间（Redis 键的 userId 段）
      * @param sessionId 会话标识，同一标识的多次调用共享短期上下文
      * @param question  本轮用户提问
+     * @param run       本轮长期记忆运行时上下文；为 null 表示本轮不启用长期记忆
      * @return AgentScope 事件流；订阅后才会执行
      */
-    public Flux<AgentEvent> streamEvents(String userId, String sessionId, String question) {
+    public Flux<AgentEvent> streamEvents(String userId, String sessionId, String question, MemoryRun run) {
         // userId 与 sessionId 共同决定 Redis 键空间；中间件链（恢复 → 压缩 → 准入）
         // 正是靠这两个值定位同一份 AgentState，缺一不可。
         RuntimeContext context = RuntimeContext.builder()
                 .userId(userId)
                 .sessionId(sessionId)
                 .build();
+        if (run != null) {
+            // 长期记忆的运行时对象：工具（MemoryTools）与注入中间件都从 context 取它。
+            context.put(MemoryRun.KEY, run);
+        }
         return agent.streamEvents(question, context);
     }
 }

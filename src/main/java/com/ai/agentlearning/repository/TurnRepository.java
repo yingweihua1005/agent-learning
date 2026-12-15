@@ -32,10 +32,14 @@ public class TurnRepository extends BaseRepository<Turn> {
     }
 
     /**
-     * 写入一条已成功完成的轮次，作为冷启动恢复的事实源。
+     * 在调用模型前创建一条 RUNNING 轮次。
      *
-     * <p>只在 {@code AgentResultEvent}（成功最终结果）处调用：失败或取消的轮次不会产出该事件，
-     * 因此不会把半轮问答写进事实源。
+     * <p>长期记忆的召回要求「本轮确实处于 RUNNING 且世代戳匹配」才放行
+     * （见 {@code MemoryRecall.prepare}），因此必须在发起模型调用前先落这条记录，
+     * 而不是等回答成功后才一次性写入。
+     *
+     * <p>RUNNING 轮次不会被冷启动恢复读取（恢复只查 SUCCEEDED），
+     * 所以模型失败时留下的 RUNNING 行不会污染上下文。
      *
      * <p><b>调用方必须先 {@code ConversationSessionRepository.ensureExists}</b>：
      * {@code fk_turn_conversation} 外键要求 session_id 指向真实会话行，
@@ -45,12 +49,11 @@ public class TurnRepository extends BaseRepository<Turn> {
      * @param turnId    服务端生成的轮次标识
      * @param userId    提问用户标识；turn.user_id 为 NOT NULL 且无默认值
      * @param question  用户本轮原始提问
-     * @param answer    模型最终回答
+     * @param attemptNo 执行版本号；本分支一轮只执行一次，固定传 1
      * @return 是否恰好插入一行
      */
-    public boolean insertSucceeded(String sessionId, String turnId, String userId,
-            String question, String answer) {
-        LocalDateTime now = LocalDateTime.now();
+    public boolean insertRunning(String sessionId, String turnId, String userId,
+            String question, int attemptNo) {
         Turn turn = new Turn();
         turn.setTurnId(turnId);
         turn.setSessionId(sessionId);
@@ -58,12 +61,33 @@ public class TurnRepository extends BaseRepository<Turn> {
         // 否则冷恢复读到的会话与 Redis 里的热状态对不上。
         turn.setUserId(userId);
         turn.setUserMessage(question);
-        turn.setAnswer(answer);
         // 状态是恢复判据：只有 SUCCEEDED 的轮次才会被冷恢复读取。
-        turn.setStatus("SUCCEEDED");
-        turn.setCreatedAt(now);
-        turn.setFinishedAt(now);
+        turn.setStatus("RUNNING");
+        // 显式写入而不依赖数据库默认值：长期记忆按 turn_id + attempt_no 定位唯一一次执行，
+        // 让「本轮用的哪个执行版本」在调用处可见。
+        turn.setAttemptNo(attemptNo);
+        turn.setCreatedAt(LocalDateTime.now());
         return save(turn);
+    }
+
+    /**
+     * 把 RUNNING 轮次收口为 SUCCEEDED，写入最终回答。
+     *
+     * <p>按 {@code turn_id + status=RUNNING} 条件更新：只有仍处于 RUNNING 的行会被改写，
+     * 避免重复收口覆盖已有结果。返回 false 表示没有命中，调用方据此放弃后续的记忆提交。
+     *
+     * @param turnId 轮次标识
+     * @param answer 模型最终回答
+     * @return 是否恰好更新一行
+     */
+    public boolean markSucceeded(String turnId, String answer) {
+        Turn turn = new Turn();
+        turn.setAnswer(answer);
+        turn.setStatus("SUCCEEDED");
+        turn.setFinishedAt(LocalDateTime.now());
+        return turnMapper.update(turn, new LambdaQueryWrapper<Turn>()
+                .eq(Turn::getTurnId, turnId)
+                .eq(Turn::getStatus, "RUNNING")) == 1;
     }
 
     /**

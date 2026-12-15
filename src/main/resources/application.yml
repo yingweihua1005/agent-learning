@@ -12,6 +12,16 @@ spring:
   data:
     redis:
       url: ${AGENT_REDIS_URL:redis://localhost:6379}
+  # 长期记忆的表结构由 Flyway 管理：脚本与 main 分支共用同一套版本号，
+  # 保证「长期记忆分支」与「本分支」面对同一个库时迁移历史一致、checksum 可互相校验。
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+  task:
+    scheduling:
+      pool:
+        # 蒸馏轮询与到期清理各占一个线程，留一个余量避免两者互相等待。
+        size: 3
 
 agent:
   model:
@@ -50,3 +60,19 @@ agent:
 mybatis-plus:
   configuration:
     map-underscore-to-camel-case: true
+
+# 跨会话长期记忆。表结构见 db/migration/V9__long_term_memory.sql。
+ltm:
+  # 会话空闲多少秒后投递蒸馏任务：空闲才蒸馏，避免把用户还在追问的对话半截送去提炼。
+  idle-seconds: ${MEMORY_IDLE_SECONDS:600}
+  # 后台任务轮询间隔（毫秒）：蒸馏与向量索引任务的领取周期。
+  poll-ms: ${MEMORY_POLL_MS:5000}
+  # ES 索引地址；留空则不建向量索引，召回降级为 MySQL 关键词四字连续命中匹配。
+  es-url: ${MEMORY_ES_URL:}
+  es-key: ${MEMORY_ES_API_KEY:}
+  # embedding 服务地址与密钥；仅在启用 ES 向量检索时需要。
+  embedding-url: ${MEMORY_EMBEDDING_URL:}
+  embedding-key: ${MEMORY_EMBEDDING_KEY:}
+  embedding-model: ${MEMORY_EMBEDDING_MODEL:}
+  # 向量检索最低相似度；低于该值的结果不进入召回候选。
+  min-similarity: ${MEMORY_MIN_SIMILARITY:0.72}

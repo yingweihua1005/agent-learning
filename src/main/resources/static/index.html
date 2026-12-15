@@ -151,6 +151,19 @@
         .chat-message.assistant .message-content.pending { color: var(--muted); }
         .empty-state { padding: 25px 12px; color: var(--muted); text-align: center; font-size: 13px; }
 
+        /* 长期记忆管理面板：模态弹层，内容由 memory.js 动态渲染 */
+        #memory { width:min(580px,94vw); max-height:86vh; border:1px solid var(--line);
+            border-radius:18px; padding:22px; color:var(--ink); box-shadow:0 20px 60px #10204325; }
+        #memory::backdrop { background:#13234266; }
+        #memory h2 { margin:0; font-size:21px }
+        #memory h3 { margin:22px 0 6px; font-size:16px }
+        #memory p { font-size:14px; line-height:1.65; color:#52617b }
+        #memory select { padding:9px; border:1px solid var(--line); background:white; border-radius:8px; max-width:100%; }
+        .memory-row { display:flex; align-items:center; flex-wrap:wrap; gap:8px; padding:9px 0; border-bottom:1px solid var(--line); }
+        .memory-row span,.memory-row h2 { flex:1; min-width:130px; font-size:14px; overflow-wrap:anywhere; }
+        #memory button { min-height:34px; padding:6px 12px; }
+        #memory button.danger { color:#b32738; }
+
         @media (max-width: 560px) {
             .page { padding: 34px 0; }
             .form, .result { padding: 17px; }
@@ -165,7 +178,7 @@
 <main class="page">
     <p class="eyebrow">AgentScope Java 2 · 多轮对话</p>
     <h1>和 Agent 聊一聊</h1>
-    <p class="intro">同一个会话中的问题会共享对话上下文。新建会话后，Agent 会从一段新的对话开始。</p>
+    <p class="intro">同一个会话中的问题会共享对话上下文。新建会话后，Agent 会从一段新的对话开始。开启长期记忆后，新会话也能使用已保存的偏好和相关经历。</p>
 
     <section class="panel" aria-labelledby="panel-title">
         <div class="panel-header">
@@ -174,6 +187,7 @@
                 <span class="tag">SSE 流式</span>
                 <span class="session-id" id="session-id">尚未创建会话</span>
                 <button type="button" class="new-chat-button" id="new-chat-button">新建对话</button>
+                <button type="button" class="new-chat-button" id="manage-memory">管理长期记忆</button>
             </div>
         </div>
 
@@ -194,6 +208,14 @@
         </form>
     </section>
 </main>
+
+<!-- 长期记忆管理面板：容器只提供骨架，条目与操作按钮由 memory.js 按 /api/memory 返回动态渲染 -->
+<dialog id="memory" aria-labelledby="memory-title">
+    <div class="memory-row"><h2 id="memory-title">长期记忆</h2><button id="memory-close">关闭</button></div>
+    <p id="memory-status" role="status"></p>
+    <section id="memory-body"></section>
+</dialog>
+<script src="/memory.js" defer></script>
 
 <script src="/webjars/jquery/3.7.1/jquery.min.js"></script>
 <script>
