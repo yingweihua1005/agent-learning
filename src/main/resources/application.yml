@@ -86,4 +86,22 @@ ltm:
   embedding-key: ${MEMORY_EMBEDDING_KEY:}
   embedding-model: ${MEMORY_EMBEDDING_MODEL:}
   min-similarity: ${MEMORY_MIN_SIMILARITY:0.72}
+
+# MCP 客户端接入（本阶段：Streamable HTTP，接 mcp-test-server）。
+agent.mcp:
+  # 总开关：默认关闭，避免未启动 mcp-test-server 时影响普通问答；演示时置 true。
+  enabled: ${AGENT_MCP_ENABLED:false}
+  # 客户端逻辑名，Toolkit 内注册/移除工具的键，须全局唯一。
+  name: ${AGENT_MCP_NAME:mcp-test-server}
+  # Streamable HTTP 端点；mcp-test-server 默认在 /mcp。
+  url: ${AGENT_MCP_URL:http://127.0.0.1:8081/mcp}
+  # 单次工具调用超时；远端不可达时不拖死问答链路。
+  timeout: ${AGENT_MCP_TIMEOUT:10s}
+  # 建连与初始化超时，仅启动阶段生效。
+  init-timeout: ${AGENT_MCP_INIT_TIMEOUT:5s}
+  # 演示固定账号（6=cs_demo）；callerToken 按它签发。生产应改为按登录用户逐请求签发。
+  demo-user-id: ${AGENT_MCP_DEMO_USER_ID:6}
+  # 与 mcp-test-server 的 CALLER_SECRET 必须完全一致，否则签名被拒。
+  caller-secret: ${AGENT_MCP_CALLER_SECRET:dev-shared-secret-change-me}
+
 spring.task.scheduling.pool.size: 3
