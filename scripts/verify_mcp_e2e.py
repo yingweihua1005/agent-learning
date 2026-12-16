@@ -1,34 +1,36 @@
 """验证 MCP Streamable HTTP 客户端接入：本地 mock 模型 + 真实 mcp-test-server + 真实订单库。
 
-流程：
-1. 起本地 OpenAI 协议 mock 模型：收到"查订单"类问题触发 list_orders 工具调用，
-   收到工具结果后输出总结；同时记录实际发给模型的工具定义，用于断言 callerToken 不在 schema 中。
-2. 以 AGENT_MCP_ENABLED=true 启动 agent-learning jar，指向 mock 模型 + 真实 MCP Server。
-3. POST /api/ask 发问，解析 SSE，断言：工具被调用、返回内容含真实订单数据、
-   且 callerToken 从未出现在模型可见的工具参数 schema（证明服务端注入、模型不可伪造）。
+覆盖新版实现的三个关键契约（commit e4975bb）：
+1. tools/list 动态发现：服务端工具自动注册进 Toolkit，代码无工具名硬编码。
+2. 运行时按用户签名：受保护工具的 callerToken 按 RuntimeContext 的 ltm-<账号> 查映射后签发，
+   模型可见的工具 schema 中不含 callerToken（服务端注入、模型不可伪造）。
+3. 记忆关闭时 MCP 工具仍可用：TokenBudgetMiddleware 只移除 memory_save，不清空其它工具。
+
+流程：起本地 OpenAI 协议 mock 模型 → 以 AGENT_MCP_ENABLED=true 启动 agent-learning jar →
+POST /api/ask 发问 → 解析 SSE 与模型收到的工具定义，逐项断言。
 """
 import base64
 import hashlib
+import hmac
 import http.client
 import json
 import os
 import pathlib
 import re
 import subprocess
-import sys
+import tempfile
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-# 记忆账户：TokenBudgetMiddleware 仅在记忆启用时才保留工具定义，
-# 因此验证真实工具调用必须让请求用户处于 ltm- 命名空间且已启用记忆。
-LTM_ACCOUNT = "demo.mcp"
-LTM_SECRET = "a-very-long-demo-access-key-1234567890"
-
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 SECRET = "dev-shared-secret-change-me"
 MCP_URL = "http://127.0.0.1:8081/mcp"
-USER = "6"
+USER = "6"  # mcp-test-server 中 userId=6 的演示账号，名下已有订单
+# 动态测试账号：默认未开启长期记忆，用于验证"记忆关闭时 MCP 工具仍可用"。
+# 不写 agent_memory_settings，避免污染已有账户，也无需 sql_exec 改库。
+LTM_ACCOUNT = f"demo.mcp-{time.time_ns()}"
+LTM_SECRET = "a-very-long-demo-access-key-1234567890"
 
 model_calls = {"tool_schemas_seen": [], "got_tool_result": False}
 
@@ -61,9 +63,6 @@ class MockModel(BaseHTTPRequestHandler):
 
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-        if not model_calls.get("first_body_dumped"):
-            model_calls["first_body_dumped"] = True
-            print("MOCK_FIRST_BODY=" + json.dumps(body, ensure_ascii=False)[:2500], flush=True)
         msgs = body.get("messages", [])
         tools = body.get("tools", [])
         # 蒸馏任务是非流式且无 tools，返回空记忆数组即可（避免 JsonParseException 干扰日志）。
@@ -71,8 +70,9 @@ class MockModel(BaseHTTPRequestHandler):
             self.reply({"choices": [{"message": {"content": '{"memories":[]}'},
                         "finish_reason": "stop"}]})
             return
+        # 收集每一轮模型看到的工具定义（首轮工具列表 + 工具结果回灌轮）。
         if tools:
-            model_calls["tool_schemas_seen"] = tools
+            model_calls["tool_schemas_seen"].extend(tools)
         last = msgs[-1] if msgs else {}
         # 工具结果回灌：最后一条是 role=tool
         if last.get("role") == "tool":
@@ -100,7 +100,7 @@ def free_port():
         return s.getsockname()[1]
 
 
-def wait_http(port, path="/actuator/health", timeout=60):
+def wait_http(port, path="/actuator/health", timeout=90):
     deadline = time.time() + timeout
     while time.time() < deadline:
         try:
@@ -117,27 +117,8 @@ def wait_http(port, path="/actuator/health", timeout=60):
 
 
 def basic_header():
-    token = LTM_SECRET
-    cred = f"{LTM_ACCOUNT}:{token}"
+    cred = f"{LTM_ACCOUNT}:{LTM_SECRET}"
     return "Basic " + base64.b64encode(cred.encode()).decode()
-
-
-def sql_exec(query):
-    env = dict(os.environ)
-    env_file = ROOT / ".env"
-    if env_file.exists():
-        for line in env_file.read_text().splitlines():
-            if line and not line.startswith("#") and "=" in line:
-                k, _, v = line.partition("=")
-                env.setdefault(k.strip(), v.strip().strip('"').strip("'"))
-    call_env = dict(env, MYSQL_PWD=env.get("AGENT_DB_PASSWORD", "root"))
-    proc = subprocess.run(
-        ["mysql", "-h127.0.0.1", "-P3306", "-u", env.get("AGENT_DB_USERNAME", "root"),
-         "agent_learning", "-NBe", query],
-        capture_output=True, text=True, env=call_env)
-    if proc.returncode:
-        raise RuntimeError(proc.stderr)
-    return proc.stdout.strip()
 
 
 def ask(app_port, question, req_id):
@@ -178,21 +159,20 @@ def main():
         "AGENT_MCP_ENABLED": os.environ.get("VERIFY_MCP_ENABLED", "true"),
         "AGENT_MCP_URL": MCP_URL,
         "AGENT_MCP_CALLER_SECRET": SECRET,
-        "AGENT_MCP_DEMO_USER_ID": USER,
+        # 带点的 key 用 SPRING_APPLICATION_JSON 传，避免环境变量的点号绑定歧义。
+        "SPRING_APPLICATION_JSON": json.dumps({
+            "agent.mcp.user-ids[" + LTM_ACCOUNT + "]": int(USER)
+        }),
         "SERVER_PORT": str(app_port),
+        "SERVER_ADDRESS": "127.0.0.1",
         # 覆盖 .env 里为压测设的极小 token 预算（200），否则 max-history 校验失败。
         "AGENT_MAX_INPUT_TOKENS": "32000",
         "AGENT_MAX_HISTORY_TOKENS": "24000",
     })
-    # 为该 ltm 用户启用记忆：TokenBudgetMiddleware 只在记忆有效时保留工具定义。
-    ltm_user = "ltm-" + LTM_ACCOUNT
-    # epoch 必须非 0：TokenBudgetMiddleware 把 epoch==0 视为"记忆未启用"并清空工具定义。
-    sql_exec(f"INSERT INTO agent_memory_settings(user_id,enabled,epoch,revision) "
-             f"VALUES('{ltm_user}',1,1,0) ON DUPLICATE KEY UPDATE enabled=1,epoch=1")
-    print("PASS 已启用 ltm 记忆账户（工具定义得以保留）", flush=True)
+    print(f"PASS 使用动态认证账号 {LTM_ACCOUNT}（未开启长期记忆）", flush=True)
 
-    log = pathlib.Path("/tmp/agent-learning-mcp.log")
-    log.write_text("")
+    with tempfile.NamedTemporaryFile(prefix="agent-learning-mcp-", suffix=".log", delete=False) as out:
+        log = pathlib.Path(out.name)
     with open(log, "w") as out:
         proc = subprocess.Popen(["java", "-jar", str(jar)], env=env,
                                 stdout=out, stderr=subprocess.STDOUT)
@@ -206,31 +186,37 @@ def main():
         assert "event:done" in raw, raw[:600]
         print("PASS /api/ask 返回完整 SSE")
 
-        # 断言 1：MCP 工具被注册并出现在模型可见的工具定义里
-        schema_text = json.dumps(model_calls["tool_schemas_seen"], ensure_ascii=False)
-        assert "list_orders" in schema_text, "list_orders 未注册为工具: " + schema_text[:600]
-        print("PASS MCP 工具已注册进 Toolkit 并暴露给模型")
+        functions = [item["function"] for item in model_calls["tool_schemas_seen"]]
+        names = {fn["name"] for fn in functions}
+        schema_text = json.dumps(functions, ensure_ascii=False)
 
-        # 断言 2：callerToken 由服务端注入，模型可见的参数 schema 里它应被标记为无需提供
-        #         （服务端 preset 覆盖，模型无法伪造真实令牌值）
-        assert SECRET not in schema_text, "密钥泄露到模型工具定义"
-        print("PASS 签名密钥未暴露给模型")
+        # 断言 1：记忆关闭时 MCP 工具仍下发，memory_save 被隐藏（新版 withoutMemorySave 修复点）。
+        assert "list_orders" in names, "list_orders 未注册为工具: " + schema_text[:600]
+        assert "memory_save" not in names, "未开启记忆时不应下发 memory_save"
+        print("PASS 未启用长期记忆：MCP 工具可用且 memory_save 已隐藏")
 
-        # 断言 3：工具结果回灌模型（真实 MCP Server 返回了数据）
+        # 断言 2：凭据既不以密钥也不以签名值出现在模型工具定义；schema 无 callerToken 字段。
+        token = USER + ":" + hmac.new(SECRET.encode(), USER.encode(), "sha256").hexdigest()
+        assert SECRET not in schema_text and token not in schema_text, "凭据泄露到模型工具定义"
+        for fn in functions:
+            params = fn.get("parameters", {})
+            assert "callerToken" not in params.get("properties", {}), fn["name"]
+            assert "callerToken" not in params.get("required", []), fn["name"]
+        print("PASS 工具参数未暴露 callerToken 或签名密钥")
+
+        # 断言 3：工具结果回灌模型，且含真实订单数据（证明运行时签名有效、越权过滤通过）。
         assert model_calls["got_tool_result"], "工具结果未回灌模型"
-        print("PASS 真实 MCP Server 工具结果回灌模型")
-
-        # 断言 3b：回灌的内容含真实订单数据（证明 callerToken 有效、越权过滤通过）
         tool_result = model_calls.get("tool_result_content", "")
         assert "ORD-" in tool_result or "orderId" in tool_result or "amount" in tool_result, \
             "工具结果不含真实订单数据: " + tool_result[:400]
-        print("PASS callerToken 注入有效，真实订单数据返回")
+        print("PASS 运行时签名有效，真实订单数据返回并回灌模型")
 
-        # 断言 4：应用日志显示 MCP 接入完成（建连成功）
+        # 断言 4：应用日志显示动态发现建连成功（listTools 拉回的工具数 > 0）。
         logs = log.read_text()
         assert "MCP 接入完成" in logs, "未见建连成功日志:\n" + logs[-2000:]
         m = re.search(r"MCP 接入完成:.*tools=(\d+)", logs)
-        print("PASS 建连成功, 注册工具数=" + (m.group(1) if m else "?"))
+        assert m and int(m.group(1)) > 0, "注册工具数为 0: " + logs[-2000:]
+        print("PASS 动态发现建连成功, 注册工具数=" + m.group(1))
 
         print("\nALL MCP E2E CHECKS PASSED")
     finally:
@@ -241,6 +227,8 @@ def main():
             except subprocess.TimeoutExpired:
                 proc.kill()
         mock.shutdown()
+        mock.server_close()
+        log.unlink(missing_ok=True)
 
 
 if __name__ == "__main__":
