@@ -3,6 +3,7 @@ package com.ai.agentlearning.token;
 import com.ai.agentlearning.memory.MemoryPolicy;
 import com.ai.agentlearning.memory.MemoryRecall;
 import com.ai.agentlearning.memory.MemoryRun;
+import com.ai.agentlearning.memory.MemoryTools;
 import com.ai.agentlearning.config.TokenBudgetProperties;
 import com.ai.agentlearning.exception.TokenBudgetExceededException;
 import io.agentscope.core.agent.Agent;
@@ -108,7 +109,7 @@ public class TokenBudgetMiddleware implements MiddlewareBase {
     private Flux<AgentEvent> prepare(RuntimeContext context, ReasoningInput input,
             Function<ReasoningInput, Flux<AgentEvent>> next, MemoryRun run, boolean enabled) {
         String summary = context == null ? null : context.get(CONVERSATION_SUMMARY);
-        if (run != null && !enabled) input = new ReasoningInput(input.messages(),List.of(),input.options());
+        if (run != null && !enabled) input = withoutMemorySave(input);
         List<Msg> messages = input.messages();
         int historyStart = systemPrefixSize(messages);
         int questionIndex = messages.size() - 1;
@@ -143,7 +144,7 @@ public class TokenBudgetMiddleware implements MiddlewareBase {
                 messages=prepared;
                 changed=true;
             } else {
-                input = new ReasoningInput(messages,List.of(),input.options());
+                input = withoutMemorySave(input);
             }
         }
 
@@ -168,6 +169,24 @@ public class TokenBudgetMiddleware implements MiddlewareBase {
         }
         passedCounter.increment();
         return changed ? next.apply(new ReasoningInput(messages,input.tools(),input.options())) : next.apply(input);
+    }
+
+    /**
+     * 记忆不可用时只移除写记忆工具，其余工具（含 MCP 工具）仍参与预算计算和模型推理。
+     *
+     * <p>旧实现用 {@code List.of()} 清空全部工具：一旦长期记忆不可用，会把刚注册的 MCP 工具
+     * 一并清掉，导致外部工具在降级路径上静默消失。这里按工具名精确移除 memory_save，
+     * 保证记忆降级不影响其它能力。
+     *
+     * @param input 原始推理输入
+     * @return 移除 memory_save 后的输入；工具列表为空时原样返回
+     */
+    private ReasoningInput withoutMemorySave(ReasoningInput input) {
+        if (input.tools() == null || input.tools().isEmpty()) return input;
+        var tools = input.tools().stream()
+                .filter(tool -> !MemoryTools.SAVE_TOOL_NAME.equals(tool.getName()))
+                .toList();
+        return new ReasoningInput(input.messages(), tools, input.options());
     }
 
     /**

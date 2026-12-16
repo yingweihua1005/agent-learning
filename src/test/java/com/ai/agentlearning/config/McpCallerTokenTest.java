@@ -4,6 +4,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.util.Map;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 import org.junit.jupiter.api.DisplayName;
@@ -41,6 +43,21 @@ class McpCallerTokenTest {
     @DisplayName("密钥不同签名不同")
     void differentSecretsProduceDifferentTokens() {
         assertTrue(!McpCallerToken.sign(6L, SECRET).equals(McpCallerToken.sign(6L, "another-secret")));
+    }
+
+    /** 仅 ltm- 前缀且显式映射的账号可签名，未映射/匿名/伪造前缀一律拒绝。 */
+    @Test
+    @DisplayName("forSubject 仅对已绑定账号签名")
+    void forSubjectSignsOnlyBoundAccounts() {
+        var props = new McpProperties(true, "t", "http://x", Duration.ofSeconds(1),
+                Duration.ofSeconds(1), Map.of("demo.mcp", 6L), SECRET);
+        assertEquals(McpCallerToken.sign(6, SECRET), McpCallerToken.forSubject("ltm-demo.mcp", props));
+        assertEquals(null, McpCallerToken.forSubject("ltm-unknown", props));
+        assertEquals(null, McpCallerToken.forSubject("demo.mcp", props));
+        assertEquals(null, McpCallerToken.forSubject(null, props));
+        var noSecret = new McpProperties(true, "t", "http://x", Duration.ofSeconds(1),
+                Duration.ofSeconds(1), Map.of("demo.mcp", 6L), "");
+        assertEquals(null, McpCallerToken.forSubject("ltm-demo.mcp", noSecret));
     }
 
     /** 独立实现的期望值算法（对应服务端 CallerAuth.sign），仅用于测试交叉验证。 */

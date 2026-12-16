@@ -87,11 +87,11 @@ ltm:
   embedding-model: ${MEMORY_EMBEDDING_MODEL:}
   min-similarity: ${MEMORY_MIN_SIMILARITY:0.72}
 
-# MCP 客户端接入（本阶段：Streamable HTTP，接 mcp-test-server）。
+# MCP 客户端接入（Streamable HTTP）。
 agent.mcp:
-  # 总开关：默认关闭，避免未启动 mcp-test-server 时影响普通问答；演示时置 true。
+  # 仅连接受信任的服务，默认关闭。
   enabled: ${AGENT_MCP_ENABLED:false}
-  # 客户端逻辑名，Toolkit 内注册/移除工具的键，须全局唯一。
+  # MCP 客户端逻辑名。
   name: ${AGENT_MCP_NAME:mcp-test-server}
   # Streamable HTTP 端点；mcp-test-server 默认在 /mcp。
   url: ${AGENT_MCP_URL:http://127.0.0.1:8081/mcp}
@@ -99,9 +99,12 @@ agent.mcp:
   timeout: ${AGENT_MCP_TIMEOUT:10s}
   # 建连与初始化超时，仅启动阶段生效。
   init-timeout: ${AGENT_MCP_INIT_TIMEOUT:5s}
-  # 演示固定账号（6=cs_demo）；callerToken 按它签发。生产应改为按登录用户逐请求签发。
-  demo-user-id: ${AGENT_MCP_DEMO_USER_ID:6}
-  # 与 mcp-test-server 的 CALLER_SECRET 必须完全一致，否则签名被拒。
-  caller-secret: ${AGENT_MCP_CALLER_SECRET:dev-shared-secret-change-me}
+  # 初次接入失败后按此间隔重试，成功后不重复注册。
+  retry-delay: ${AGENT_MCP_RETRY_DELAY:PT30S}
+  # 受保护工具要求的服务端共享密钥；为空则拒绝签发身份。
+  caller-secret: ${AGENT_MCP_CALLER_SECRET:}
+  # 认证账号（ltm-<tenant.account>）到业务 userId 的映射；未映射账号不能调用受保护工具。
+  # user-ids:
+  #   "[demo.mcp]": 6
 
 spring.task.scheduling.pool.size: 3

@@ -20,6 +20,7 @@ import io.agentscope.core.message.MsgRole;
 import io.agentscope.core.message.TextBlock;
 import io.agentscope.core.middleware.ReasoningInput;
 import io.agentscope.core.model.ChatResponse;
+import io.agentscope.core.model.ToolSchema;
 import io.agentscope.core.model.Model;
 import io.agentscope.core.state.AgentState;
 import io.agentscope.core.state.InMemoryAgentStateStore;
@@ -163,6 +164,23 @@ class TokenBudgetMiddlewareTest {
         AgentState saved = store.get("u", "s", "agent_state", AgentState.class).orElseThrow();
         assertEquals(List.of("项目叫什么？", "青竹"),
                 saved.getContext().stream().map(Msg::getTextContent).toList());
+    }
+
+    /** 记忆不可用时只移除 memory_save，保留 MCP 等其它工具（避免降级时误清全部工具）。 */
+    @Test
+    @DisplayName("记忆不可用仅移除写记忆工具")
+    void memoryUnavailableKeepsOtherTools() throws Exception {
+        var saveTool = ToolSchema.builder().name("memory_save").description("save").build();
+        var mcpTool = ToolSchema.builder().name("get_order").description("order").build();
+        var input = new ReasoningInput(List.of(), List.of(saveTool, mcpTool), null);
+        var method = TokenBudgetMiddleware.class.getDeclaredMethod("withoutMemorySave", ReasoningInput.class);
+        method.setAccessible(true);
+
+        @SuppressWarnings("unchecked")
+        ReasoningInput result = (ReasoningInput) method.invoke(middleware, input);
+
+        assertEquals(List.of("get_order"), result.tools().stream().map(ToolSchema::getName).toList());
+        assertEquals(2, input.tools().size());
     }
 
     /** 预算关闭时完全透传，即使"计数超限"也不拦截——用于灰度对照。 */

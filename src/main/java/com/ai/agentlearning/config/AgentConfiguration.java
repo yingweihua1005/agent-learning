@@ -42,34 +42,19 @@ public class AgentConfiguration {
     }
 
     /**
-     * 创建并暴露全局唯一的工具注册表 Bean。
-     *
-     * <p>原先 Toolkit 是 {@link #agent(...)} 方法内的局部变量，导致其它配置类无法拿到它注册工具。
-     * 提升为 Bean 后，本地工具（{@link MemoryTools}）在此注册，MCP 工具由
-     * {@link McpClientConfig} 注入同一个实例后注册——两者最终汇入同一张工具表，对模型透明。
-     * Toolkit 是线程安全的可变注册表（SDK 内部用并发容器），单例共享符合其设计。
-     *
-     * @return 已注册本地工具的 Toolkit 单例
-     */
-    @Bean
-    Toolkit toolkit() {
-        var toolkit = new Toolkit();
-        toolkit.registerTool(new MemoryTools());
-        return toolkit;
-    }
-
-    /**
      * 创建 ReAct 推理引擎并接入按会话持久化的状态存储。
      * 引擎由请求共享；每次调用通过 RuntimeContext 选择对应的对话状态。
+     *
+     * <p>Toolkit 在方法内创建并交给 Agent：SDK 构造 ReActAgent 时会持有这份 Toolkit，
+     * 因此 MCP 工具必须注册到 {@code agent.getToolkit()} 返回的同一实例，而不能注册到外部 Bean。
+     * 构造后再调 {@code mcp.register(...)} 完成 MCP 工具接入，初次连接与失败重试都走这条路径。
      */
     @Bean
     ReActAgent agent(OpenAIChatModel chatModel, AgentStateStore agentStateStore,
-            TokenBudgetMiddleware tokenBudgetMiddleware, Toolkit toolkit,
-            McpClientConfig mcpClientConfig) {
-        // 注入 mcpClientConfig 是为了制造 Bean 依赖：它的 @PostConstruct 会先把 MCP 工具
-        // 注册进 toolkit，之后才构造 ReActAgent。ReActAgent 构造时快照工具集，若顺序反了，
-        // MCP 工具就会晚于快照、永远不进入推理（实测请求只带 memory_save）。
-        return ReActAgent.builder().toolkit(toolkit).maxIters(5)
+            TokenBudgetMiddleware tokenBudgetMiddleware, McpClientConfig mcp) {
+        var toolkit = new Toolkit();
+        toolkit.registerTool(new MemoryTools());
+        var agent = ReActAgent.builder().toolkit(toolkit).maxIters(5)
                 .name("learning-agent")
                 .sysPrompt("你是一个简洁、准确的问答助手。")
                 .model(chatModel)
@@ -89,5 +74,8 @@ public class AgentConfiguration {
                 // 这是短期记忆"按消息数裁剪"之外、覆盖 system/本轮问题/工具定义的最后一道防线。
                 .middleware(tokenBudgetMiddleware)
                 .build();
+        // ReActAgent 构造时会持有 Toolkit；初次连接和失败重试都要注册到推理实际使用的那一份。
+        mcp.register(agent.getToolkit());
+        return agent;
     }
 }

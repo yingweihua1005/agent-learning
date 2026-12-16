@@ -5,7 +5,10 @@ import io.agentscope.core.tool.Tool;
 import io.agentscope.core.tool.ToolParam;
 
 public class MemoryTools {
-    @Tool(name = "memory_save", description = "提交一条当前用户本人明确表达的稳定属性或长期偏好，禁止保存临时请求。")
+    /** 写记忆工具名；TokenBudgetMiddleware 在记忆不可用时按此名精确移除，其余工具保留。 */
+    public static final String SAVE_TOOL_NAME = "memory_save";
+
+    @Tool(name = SAVE_TOOL_NAME, description = "提交一条当前用户本人明确表达的稳定属性或长期偏好，禁止保存临时请求。")
     public String save(@ToolParam(name="key",description="允许的属性名") String key,
                        @ToolParam(name="value",description="允许的规范值") String value,
                        @ToolParam(name="evidence",description="包含该值的本轮原文完整短句") String evidence,
