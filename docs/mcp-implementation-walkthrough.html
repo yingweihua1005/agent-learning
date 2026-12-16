@@ -1,0 +1,648 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agent 调用 MCP Server · 实现走读 · agent-learning</title>
+<style>
+:root{
+  --bg:#f6f8f5; --surface:#ffffff; --ink:#162b29; --muted:#5b706c;
+  --teal:#0c6c58; --teal-soft:#e3f1ea; --orange:#d2471e; --orange-soft:#fde9df;
+  --line:#d7e0d9; --line-strong:#b9cac0; --code-bg:#0f2d2e; --code-ink:#dceee6;
+  --code-dim:#7fb3a3; --code-hi:#ffd9c4; --shadow:0 1px 3px rgba(16,54,48,.07),0 8px 28px rgba(16,54,48,.05);
+  --mono:"SFMono-Regular",Consolas,"Liberation Mono",Menlo,monospace;
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;font:16px/1.7 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;background:var(--bg);color:var(--ink);-webkit-font-smoothing:antialiased}
+
+/* ---------- 顶栏 ---------- */
+.topbar{position:sticky;top:0;z-index:20;display:flex;align-items:center;justify-content:space-between;
+  height:58px;padding:0 clamp(16px,4vw,52px);background:#fffffff2;backdrop-filter:blur(10px);
+  border-bottom:1px solid var(--line)}
+.brand{display:flex;align-items:center;gap:12px;font-weight:750;letter-spacing:-.3px;font-size:16px}
+.brand .dot{width:11px;height:11px;border-radius:50%;background:#d2471e;box-shadow:0 0 0 4px #d2471e22}
+.brand span{color:var(--muted);font-weight:500;font-size:13px;border-left:1px solid var(--line);padding-left:12px}
+.topmeta{font:12px/1 var(--mono);color:var(--muted);display:flex;gap:8px;align-items:center}
+.topmeta b{color:var(--teal)}
+@media(max-width:640px){.topmeta span.long{display:none}}
+
+/* ---------- 布局 ---------- */
+.wrap{display:grid;grid-template-columns:236px minmax(0,860px);gap:clamp(24px,5vw,68px);
+  max-width:1240px;margin:0 auto;padding:42px clamp(16px,4vw,52px) 100px}
+@media(max-width:980px){.wrap{grid-template-columns:1fr}}
+
+/* ---------- 目录 ---------- */
+.toc{position:sticky;top:82px;align-self:start;font-size:13.5px;max-height:calc(100vh - 110px);overflow:auto}
+.toc h4{margin:0 0 10px;font:600 11px/1 var(--mono);letter-spacing:1.6px;color:#8aa096;text-transform:uppercase}
+.toc a{display:block;padding:6px 10px 6px 12px;color:var(--muted);text-decoration:none;border-left:2px solid var(--line);line-height:1.45}
+.toc a:hover{color:var(--teal);background:var(--teal-soft)}
+.toc a.active{color:var(--teal);border-left-color:var(--teal);font-weight:650;background:var(--teal-soft)}
+.toc .num{font:600 11px var(--mono);color:#9db0a7;margin-right:8px}
+@media(max-width:980px){.toc{display:none}}
+
+/* ---------- 通用 ---------- */
+main{min-width:0}
+section{scroll-margin-top:78px;margin:0 0 54px}
+.kicker{font:600 11px/1 var(--mono);letter-spacing:2px;color:var(--orange);text-transform:uppercase;margin-bottom:12px;display:flex;align-items:center;gap:10px}
+.kicker::before{content:"";width:20px;height:2px;background:var(--orange)}
+h2{font-size:clamp(25px,3.4vw,33px);line-height:1.28;letter-spacing:-.7px;margin:0 0 14px;font-weight:760}
+h3{font-size:19px;line-height:1.4;margin:30px 0 10px;font-weight:700;letter-spacing:-.2px}
+p{margin:0 0 14px;color:#2b3f3c}
+.lead{font-size:18px;color:var(--muted);line-height:1.75;margin-bottom:22px}
+strong{font-weight:700;color:var(--ink)}
+code{font-family:var(--mono);font-size:.9em;color:#0a5b4b;background:#e9f2ec;padding:1px 5px;border-radius:4px;overflow-wrap:anywhere}
+
+/* ---------- Hero ---------- */
+.hero{padding:8px 0 34px;border-bottom:1px solid var(--line);margin-bottom:46px}
+.hero h1{font-size:clamp(34px,6vw,56px);line-height:1.12;letter-spacing:-2px;margin:0 0 18px;font-weight:800}
+.hero h1 em{font-style:normal;color:var(--orange)}
+.hero .sub{font-size:19px;line-height:1.75;color:var(--muted);max-width:700px}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:24px}
+.chip{font:600 12.5px var(--mono);padding:7px 12px;border:1px solid var(--line-strong);border-radius:100px;color:var(--teal);background:#fff}
+.chip.hot{border-color:#e7a98e;background:var(--orange-soft);color:#a5330f}
+.note{background:var(--orange-soft);border-left:3px solid var(--orange);padding:13px 17px;border-radius:0 8px 8px 0;font-size:14.5px;color:#7d3618;margin-top:22px}
+.note b{color:#5d250e}
+
+/* ---------- 卡片 / 表格 ---------- */
+.card{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:22px 24px;box-shadow:var(--shadow);margin:18px 0}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+@media(max-width:720px){.grid2{grid-template-columns:1fr}}
+.tblwrap{overflow-x:auto;border:1px solid var(--line);border-radius:11px;background:#fff;box-shadow:var(--shadow);margin:18px 0}
+table{border-collapse:collapse;width:100%;font-size:14.5px;min-width:560px}
+th,td{text-align:left;padding:13px 15px;border-bottom:1px solid var(--line);vertical-align:top}
+th{background:#eef3ef;font-size:12px;letter-spacing:.4px;color:var(--muted);font-weight:700;text-transform:uppercase;border-bottom:2px solid var(--line-strong)}
+tbody tr:last-child td{border-bottom:none}
+tbody tr:hover{background:#fafcf9}
+td:first-child{font-weight:650}
+.tag{display:inline-block;font:600 11px var(--mono);padding:2px 7px;border-radius:5px;white-space:nowrap}
+.tag.new{background:var(--teal-soft);color:#075742}
+.tag.old{background:#f1eee8;color:#8a6b2f}
+.tag.warn{background:var(--orange-soft);color:#a5330f}
+.tag.ok{background:#dff2e5;color:#0c6c2e}
+
+/* ---------- 代码走读 ---------- */
+.codebox{background:var(--code-bg);border-radius:12px;overflow:hidden;margin:18px 0;box-shadow:var(--shadow)}
+.codebox .hd{display:flex;align-items:center;justify-content:space-between;background:#17413f;padding:10px 18px;font:600 12px var(--mono);color:#a9d6c5;letter-spacing:.3px}
+.codebox .hd .path{color:#7fb3a3;font-weight:400}
+pre{margin:0;padding:18px 20px;color:var(--code-ink);font:13.5px/1.72 var(--mono);overflow:auto;tab-size:4}
+pre .k{color:#ff9d7a}      /* 关键字 */
+pre .t{color:#8fd9ff}      /* 类型 */
+pre .s{color:#b7e88f}      /* 字符串 */
+pre .c{color:#6f9c8e;font-style:italic} /* 注释 */
+pre .f{color:#f0d98a}      /* 方法名 */
+pre mark{background:#7a3a22;color:#ffe3d1;padding:1px 3px;border-radius:3px}
+.caption{font-size:13px;color:var(--muted);margin:-8px 0 20px;padding-left:2px}
+
+/* ---------- 步骤链 ---------- */
+.steps{counter-reset:s;list-style:none;padding:0;margin:18px 0}
+.steps li{counter-increment:s;position:relative;padding:14px 0 14px 48px;border-top:1px solid var(--line)}
+.steps li:first-child{border-top:none}
+.steps li::before{content:counter(s);position:absolute;left:0;top:14px;width:28px;height:28px;border-radius:50%;
+  background:var(--teal-soft);color:var(--teal);font:700 13px/28px var(--mono);text-align:center}
+.steps li b{display:block;margin-bottom:2px}
+.steps li p{margin:0;font-size:14.5px;color:var(--muted)}
+
+/* ---------- 参数两面 ---------- */
+.faces{display:grid;grid-template-columns:1fr 1fr 1fr;gap:0;margin:20px 0;border:1px solid var(--line);border-radius:11px;overflow:hidden;background:#fff;box-shadow:var(--shadow)}
+@media(max-width:720px){.faces{grid-template-columns:1fr}}
+.face{padding:18px;border-right:1px solid var(--line)}
+.face:last-child{border-right:none}
+@media(max-width:720px){.face{border-right:none;border-bottom:1px solid var(--line)}}
+.face .lbl{font:600 11px var(--mono);letter-spacing:1px;color:var(--muted);margin-bottom:10px}
+.face h4{margin:0 0 14px;font-size:15px}
+.face ul{list-style:none;padding:0;margin:0;font:13px/1.5 var(--mono)}
+.face li{padding:7px 10px;border-radius:6px;margin-bottom:5px;background:#eef3ef}
+.face li i{font:400 12px sans-serif;color:var(--muted);float:right}
+.face li.hiddenparam{background:#f3f0e9;color:#927a45;text-decoration:line-through}
+.face li.injected{background:#dff2e5;color:#0a5b34}
+.face li.forged{background:var(--orange-soft);color:#a5330f;text-decoration:line-through}
+
+/* ---------- 验证 ---------- */
+.metrics{display:flex;flex-wrap:wrap;gap:14px;margin:18px 0}
+.metric{flex:1;min-width:150px;background:#fff;border:1px solid var(--line);border-radius:11px;padding:18px 20px;box-shadow:var(--shadow)}
+.metric .big{font:750 38px/1 var(--mono);color:var(--teal);letter-spacing:-1px}
+.metric.warn .big{color:var(--orange)}
+.metric .lbl{font-size:13px;color:var(--muted);margin-top:8px}
+.checks{list-style:none;padding:0;margin:14px 0}
+.checks li{position:relative;padding:8px 0 8px 30px;font-size:14.5px;border-bottom:1px solid var(--line)}
+.checks li:last-child{border-bottom:none}
+.checks li::before{content:"✓";position:absolute;left:2px;top:8px;color:#0c8a45;font-weight:800}
+
+/* ---------- 图 ---------- */
+.figure{background:#fff;border:1px solid var(--line);border-radius:12px;padding:18px;box-shadow:var(--shadow);margin:20px 0}
+.figure svg{width:100%;height:auto;display:block}
+.figure .fcap{font-size:12.5px;color:var(--muted);margin-top:12px;text-align:center}
+.tip{background:var(--teal-soft);border-radius:8px;padding:13px 16px;font-size:14px;color:#0a5544;margin:16px 0}
+.tip b{color:#064635}
+
+/* ---------- 页脚 ---------- */
+.foot{border-top:1px solid var(--line);padding-top:22px;margin-top:60px;font-size:13px;color:var(--muted);display:flex;justify-content:space-between;flex-wrap:wrap;gap:10px}
+.foot code{font-size:12px}
+
+@media print{
+  .topbar,.toc{display:none}
+  .wrap{display:block;max-width:none;padding:0}
+  body{background:#fff;font-size:12px}
+  section{break-inside:avoid;margin-bottom:26px}
+  .codebox,.card,.tblwrap,.figure,.metric{box-shadow:none}
+  pre{font-size:10.5px}
+}
+</style>
+</head>
+<body>
+
+<header class="topbar">
+  <div class="brand"><span class="dot"></span>Agent 调用 MCP Server <span>实现走读</span></div>
+  <div class="topmeta"><b>feature/mcp-client-integration</b><span class="long">· e4975bb → 6c23723</span><span>· 2026-12-16</span></div>
+</header>
+
+<div class="wrap">
+  <nav class="toc" id="toc">
+    <h4>目录</h4>
+    <a href="#overview"><span class="num">00</span>这份文档讲什么</a>
+    <a href="#map"><span class="num">01</span>类职责地图</a>
+    <a href="#flow"><span class="num">02</span>调用链全景</a>
+    <a href="#boot"><span class="num">03</span>启动装配</a>
+    <a href="#discovery"><span class="num">04</span>动态工具发现</a>
+    <a href="#identity"><span class="num">05</span>运行时身份注入</a>
+    <a href="#adapt"><span class="num">06</span>参数的两副面孔</a>
+    <a href="#memory"><span class="num">07</span>记忆降级的坑</a>
+    <a href="#tradeoffs"><span class="num">08</span>设计取舍对比</a>
+    <a href="#failure"><span class="num">09</span>失败与恢复</a>
+    <a href="#verify"><span class="num">10</span>验证证据</a>
+    <a href="#config"><span class="num">11</span>配置参考</a>
+    <a href="#boundary"><span class="num">12</span>边界与待补</a>
+  </nav>
+
+  <main>
+  <!-- ======================= 00 ======================= -->
+  <section id="overview">
+    <div class="hero">
+      <div class="kicker">Implementation Walkthrough</div>
+      <h1>Agent 调用 MCP Server<br><em>实现走读</em></h1>
+      <p class="sub">以「查一下我的订单」为主线索，逐层拆开这份接入代码：工具是怎么被发现的、身份是怎么在调用那一刻签出来的、模型看到的和服务端收到的是怎么被分开的，以及每一处设计取舍背后的原因。</p>
+      <div class="chips">
+        <span class="chip">Java 21 · Spring Boot 3.5</span>
+        <span class="chip">AgentScope 2.0.5</span>
+        <span class="chip">Streamable HTTP · MCP 2025-06-18</span>
+        <span class="chip hot">真实联调 7 项 PASS</span>
+      </div>
+    </div>
+
+    <div class="note">
+      <b>和另一份分享页的分工：</b><code>agent-learning-mcp-team-share.html</code> 是讲述式幻灯片，讲「是什么 / 为什么需要 MCP / 一次问答发生什么」；<b>这一份是代码走读</b>，面向要改这段代码的工程师，讲「哪个类负责什么、每行在干什么、坑在哪、改了要同步验证什么」。
+    </div>
+
+    <h3>一句话总览</h3>
+    <p>应用启动时连上一个受信任的 MCP Server，用 <code>tools/list</code> 把远端工具发现出来，包装成本地工具注册进 Agent 真正持有的 Toolkit；问答时模型像调用普通函数一样选中某个工具，而<b>身份签名在工具真正执行的那一刻，按当前请求的账号现签</b>——模型既看不到签名密钥，也伪造不了别人的身份。</p>
+  </section>
+
+  <!-- ======================= 01 ======================= -->
+  <section id="map">
+    <div class="kicker">01 · Responsibility Map</div>
+    <h2>类职责地图</h2>
+    <p class="lead">整条链路只新增 3 个类，改动 3 个既有类。先建立"谁负责什么"的地图，后面按图索骥读代码。</p>
+
+    <div class="tblwrap">
+      <table>
+        <thead><tr><th>类 / 文件</th><th>状态</th><th>职责</th><th>在链路中的位置</th></tr></thead>
+        <tbody>
+          <tr><td><code>McpClientConfig</code></td><td><span class="tag new">新增</span></td><td>建连、动态发现、工具适配、运行时签名、定时重连、清理</td><td>整个 MCP 接入的中枢</td></tr>
+          <tr><td><code>McpCallerToken</code></td><td><span class="tag new">新增</span></td><td>把认证账号按映射换成业务 userId，签发 / 校验 HMAC 令牌</td><td>被 callAsync 在调用时刻调用</td></tr>
+          <tr><td><code>McpProperties</code></td><td><span class="tag new">新增</span></td><td>绑定 <code>agent.mcp.*</code> 配置，持有 userIds 映射与共享密钥</td><td>配置入口，供上面两个类读取</td></tr>
+          <tr><td><code>AgentConfiguration</code></td><td><span class="tag warn">改</span></td><td>构建 Agent 后，用 <code>agent.getToolkit()</code> 注入 MCP 工具</td><td>启动装配的收口点</td></tr>
+          <tr><td><code>TokenBudgetMiddleware</code></td><td><span class="tag warn">改</span></td><td>记忆降级时只移除 <code>memory_save</code>，保留 MCP 工具</td><td>每次推理前的准入中间件</td></tr>
+          <tr><td><code>MemoryTools</code></td><td><span class="tag warn">改</span></td><td>提取 <code>SAVE_TOOL_NAME</code> 常量，供精确移除引用</td><td>本地工具定义</td></tr>
+          <tr><td><code>application.yml</code></td><td><span class="tag warn">改</span></td><td>新增 <code>agent.mcp</code> 配置段，默认关闭</td><td>配置来源</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="tip"><b>依赖方向：</b>AgentConfiguration 依赖 McpClientConfig → 后者依赖 McpProperties 和 McpCallerToken；TokenBudgetMiddleware 通过 MemoryTools 的常量做精确过滤。没有循环依赖，MCP 关闭时对主链路零侵入。</div>
+  </section>
+
+  <!-- ======================= 02 ======================= -->
+  <section id="flow">
+    <div class="kicker">02 · End-to-End Flow</div>
+    <h2>调用链全景</h2>
+    <p class="lead">一次「查一下我的订单」同时穿过三条独立的线。注意工具发现（启动时一次）和工具调用（问答时按需）是两回事。</p>
+
+    <div class="figure">
+      <svg viewBox="0 0 900 470" role="img" aria-label="用户、Agent 应用、模型、MCP Server 四条泳道的调用时序">
+        <!-- 泳道底部色带：显式 hex -->
+        <rect x="0" y="0" width="900" height="470" fill="#ffffff"/>
+        <rect x="0" y="52" width="900" height="1" fill="#d7e0d9"/>
+        <!-- 表头 -->
+        <rect x="18" y="10" width="150" height="34" rx="6" fill="#162b29"/>
+        <text x="93" y="32" fill="#ffffff" font-size="14" font-weight="700" text-anchor="middle">浏览器</text>
+        <rect x="228" y="10" width="180" height="34" rx="6" fill="#0c6c58"/>
+        <text x="318" y="32" fill="#ffffff" font-size="14" font-weight="700" text-anchor="middle">Agent 应用</text>
+        <rect x="468" y="10" width="150" height="34" rx="6" fill="#162b29"/>
+        <text x="543" y="32" fill="#ffffff" font-size="14" font-weight="700" text-anchor="middle">大模型</text>
+        <rect x="678" y="10" width="204" height="34" rx="6" fill="#d2471e"/>
+        <text x="780" y="32" fill="#ffffff" font-size="14" font-weight="700" text-anchor="middle">MCP Server</text>
+        <!-- 竖线 -->
+        <path d="M93 44 V460" stroke="#c3d2c9" stroke-width="1.5" stroke-dasharray="4 5" fill="none"/>
+        <path d="M318 44 V460" stroke="#c3d2c9" stroke-width="1.5" stroke-dasharray="4 5" fill="none"/>
+        <path d="M543 44 V460" stroke="#c3d2c9" stroke-width="1.5" stroke-dasharray="4 5" fill="none"/>
+        <path d="M780 44 V460" stroke="#c3d2c9" stroke-width="1.5" stroke-dasharray="4 5" fill="none"/>
+
+        <!-- 启动阶段底色 -->
+        <rect x="6" y="60" width="888" height="88" rx="8" fill="#eef5f1"/>
+        <text x="16" y="78" fill="#0c6c58" font-size="11" font-weight="700" font-family="monospace">启动 · 一次</text>
+
+        <!-- A listTools -->
+        <path d="M318 106 H780" stroke="#0c6c58" stroke-width="2" fill="none" marker-end="url(#arrT)"/>
+        <text x="549" y="100" fill="#0c6c58" font-size="12.5" text-anchor="middle" font-weight="600">initialize + tools/list</text>
+        <path d="M780 130 H318" stroke="#0c6c58" stroke-width="2" fill="none" marker-end="url(#arrT)"/>
+        <text x="549" y="146" fill="#0c6c58" font-size="12.5" text-anchor="middle">10 个工具定义 → adapt → registerAgentTool</text>
+
+        <!-- 问答阶段底色 -->
+        <rect x="6" y="158" width="888" height="294" rx="8" fill="#fbfcf8"/>
+        <text x="16" y="176" fill="#d2471e" font-size="11" font-weight="700" font-family="monospace">问答 · 每轮</text>
+
+        <!-- 1 -->
+        <path d="M93 196 H318" stroke="#162b29" stroke-width="2" fill="none" marker-end="url(#arrK)"/>
+        <text x="205" y="190" fill="#162b29" font-size="12.5" text-anchor="middle">① POST /api/ask「查一下我的订单」</text>
+        <!-- 2 -->
+        <path d="M318 236 H543" stroke="#162b29" stroke-width="2" fill="none" marker-end="url(#arrK)"/>
+        <text x="430" y="230" fill="#162b29" font-size="12.5" text-anchor="middle">② 消息 + 工具定义（无 callerToken）</text>
+        <!-- 3 -->
+        <path d="M543 276 H318" stroke="#162b29" stroke-width="2" fill="none" marker-end="url(#arrK)"/>
+        <text x="430" y="270" fill="#162b29" font-size="12.5" text-anchor="middle">③ tool_calls: list_orders({})</text>
+        <!-- 4 签名强调 -->
+        <rect x="322" y="292" width="184" height="30" rx="6" fill="#ffe3d4"/>
+        <text x="414" y="312" fill="#a5330f" font-size="12" text-anchor="middle" font-weight="700">④ 按当前 userId 现签 token</text>
+        <!-- 5 -->
+        <path d="M318 344 H780" stroke="#d2471e" stroke-width="2.5" fill="none" marker-end="url(#arrO)"/>
+        <text x="549" y="338" fill="#a5330f" font-size="12.5" text-anchor="middle" font-weight="600">⑤ tools/call: list_orders({callerToken: 6:hmac…})</text>
+        <!-- 6 -->
+        <path d="M780 380 H318" stroke="#d2471e" stroke-width="2" fill="none" marker-end="url(#arrO)"/>
+        <text x="549" y="374" fill="#a5330f" font-size="12.5" text-anchor="middle">⑥ 按身份过滤后的真实订单数据</text>
+        <!-- 7 -->
+        <path d="M318 416 H543" stroke="#162b29" stroke-width="2" fill="none" marker-end="url(#arrK)"/>
+        <text x="430" y="410" fill="#162b29" font-size="12.5" text-anchor="middle">⑦ 工具结果回灌模型</text>
+        <!-- 8 -->
+        <path d="M543 448 H93" stroke="#0c6c58" stroke-width="2" fill="none" marker-end="url(#arrT)"/>
+        <text x="318" y="442" fill="#0c6c58" font-size="12.5" text-anchor="middle">⑧ SSE 流式回答推给浏览器</text>
+
+        <!-- 箭头定义：显式 hex -->
+        <defs>
+          <marker id="arrT" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 Z" fill="#0c6c58"/></marker>
+          <marker id="arrK" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 Z" fill="#162b29"/></marker>
+          <marker id="arrO" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 Z" fill="#d2471e"/></marker>
+        </defs>
+      </svg>
+      <div class="fcap">绿色为启动期一次性发现；橙色为工具调用与身份签名；黑色为常规问答链路</div>
+    </div>
+
+    <div class="note">最容易踩的认知坑：<b>第 ② 步模型看到的工具定义里没有 callerToken</b>，但调用到达服务端时第 ⑤ 步却带着它。这两副面孔的切换，正是第 06 节要拆的代码。</div>
+  </section>
+
+  <!-- ======================= 03 ======================= -->
+  <section id="boot">
+    <div class="kicker">03 · Bootstrap</div>
+    <h2>启动装配：工具注册进哪份 Toolkit</h2>
+    <p class="lead">AgentScope 在 <code>build()</code> 时会复制传入的 Toolkit。构建完成后再改原来的对象，Agent 推理用的那份副本看不到新工具。这是整个装配顺序的关键约束。</p>
+
+    <div class="codebox">
+      <div class="hd"><span>AgentConfiguration.java · agent(...)</span><span class="path">src/main/java/com/ai/agentlearning/config/</span></div>
+<pre><span class="k">var</span> toolkit = <span class="k">new</span> <span class="t">Toolkit</span>();
+toolkit.<span class="f">registerTool</span>(<span class="k">new</span> <span class="t">MemoryTools</span>());       <span class="c">// 先放本地工具</span>
+
+<span class="k">var</span> agent = <span class="t">ReActAgent</span>.<span class="f">builder</span>()
+        .<span class="f">toolkit</span>(toolkit).<span class="f">maxIters</span>(<span class="s">5</span>)
+        .<span class="f">model</span>(chatModel).<span class="f">stateStore</span>(agentStateStore)
+        .<span class="f">conflictPolicy</span>(<span class="t">ConflictPolicy</span>.FAIL)
+        .<span class="f">middleware</span>(tokenBudgetMiddleware)
+        .<span class="f">build</span>();                          <span class="c">// build 时 Toolkit 被复制进 Agent</span>
+
+<mark>agent.<span class="f">getToolkit</span>()</mark>                              <span class="c">// 取 Agent 真正持有的那一份</span>
+mcp.<span class="f">register</span>(agent.<span class="f">getToolkit</span>());          <mark>// 注册进去，不是外部 toolkit</mark>
+<span class="k">return</span> agent;</pre>
+    </div>
+    <p class="caption">如果写成 <code>mcp.register(toolkit)</code>，注册的是已被复制前的对象——日志会显示"接入完成"，但模型请求里永远只有 memory_save。这个坑在联调时真实发生过。</p>
+
+    <ol class="steps">
+      <li><b>先构造 Agent</b><p>本地记忆工具随 Toolkit 一起被复制到 Agent 内部。</p></li>
+      <li><b>再注册 MCP</b><p><code>agent.getToolkit()</code> 拿到同一份实例，初次接入与失败重试都往这里写。</p></li>
+      <li><b>入口统一在 register()</b><p><code>register(Toolkit)</code> 保存 toolkit 引用并调用 <code>connect()</code>；定时重连也复用它，不重复注册。</p></li>
+    </ol>
+  </section>
+
+  <!-- ======================= 04 ======================= -->
+  <section id="discovery">
+    <div class="kicker">04 · Dynamic Discovery</div>
+    <h2>动态工具发现：不再写死工具名</h2>
+    <p class="lead">旧版把 <code>get_order / list_orders / get_ticket / list_tickets</code> 四个名字写进 preset；服务端改名或新增工具都会静默失效。新版改为从 <code>tools/list</code> 的响应动态生成。</p>
+
+    <div class="codebox">
+      <div class="hd"><span>McpClientConfig.java · connect()</span><span class="path">listTools → adapt → registerAgentTool</span></div>
+<pre><span class="k">synchronized void</span> <span class="f">connect</span>() {
+    <span class="k">if</span> (toolkit == <span class="k">null</span> || client != <span class="k">null</span>) <span class="k">return</span>;        <span class="c">// 已连上 / 未初始化则不重复</span>
+    <span class="k">var</span> batch = <span class="k">new</span> <span class="t">LinkedHashMap</span>&lt;<span class="t">String</span>, <span class="t">McpTool</span>&gt;();
+    <span class="k">try</span> {
+        client = <span class="f">createClient</span>();                       <span class="c">// Streamable HTTP buildSync()</span>
+        client.<span class="f">initialize</span>().<span class="f">block</span>();
+        <span class="k">var</span> tools = client.<span class="f">listTools</span>().<span class="f">blockOptional</span>().<span class="f">orElseThrow</span>();
+        <span class="k">for</span> (<span class="k">var</span> tool : tools) {
+            <span class="k">if</span> (toolkit.<span class="f">getTool</span>(tool.<span class="f">name</span>()) != <span class="k">null</span> || batch.<span class="f">containsKey</span>(tool.<span class="f">name</span>()))
+                <span class="k">throw new</span> <span class="t">IllegalArgumentException</span>(<span class="s">"MCP 工具名称冲突: "</span> + tool.<span class="f">name</span>());
+            batch.<span class="f">put</span>(tool.<span class="f">name</span>(), <span class="f">adapt</span>(tool, client));
+        }
+        batch.<span class="f">values</span>().<span class="f">forEach</span>(toolkit::<span class="f">registerAgentTool</span>);   <mark>// 整批一次注册</mark>
+        <span class="f">registeredTools</span>.<span class="f">set</span>(batch.<span class="f">size</span>());
+        LOGGER.<span class="f">info</span>(<span class="s">"MCP 接入完成: client={}, tools={}"</span>, ...);
+    } <span class="k">catch</span> (<span class="t">RuntimeException</span> e) {
+        batch.<span class="f">values</span>().<span class="f">forEach</span>(toolkit::<span class="f">removeToolIfSame</span>); <mark>// 整批回滚</mark>
+        <span class="f">closeClient</span>();
+        failures.<span class="f">increment</span>();
+        LOGGER.<span class="f">warn</span>(<span class="s">"MCP 接入失败，将自动重试"</span>);
+    }
+}</pre>
+    </div>
+
+    <h3>为什么"整批注册 + 整批回滚"</h3>
+    <p>如果注册到一半第 7 个工具重名抛异常，前 6 个已经进了 Toolkit，模型就会看到一套残缺工具——比完全没有更危险。这里先在 <code>batch</code> 里攒齐、校验完所有名字，再一次性注册；一旦任何一步失败，用 <code>removeToolIfSame</code> 精确撤销，不覆盖本地 <code>memory_save</code>，也不留半成品。</p>
+
+    <div class="metric" style="max-width:320px"><div class="big">10</div><div class="lbl">本次真实联调从 mcp-test-server 发现的工具数（4 个需签名 + 6 个公共）</div></div>
+  </section>
+
+  <!-- ======================= 05 ======================= -->
+  <section id="identity">
+    <div class="kicker">05 · Runtime Identity</div>
+    <h2>运行时身份注入：为什么不能在启动时签一次</h2>
+    <p class="lead">身份与工具调用绑定，而不是与应用实例绑定。同一个工具被不同用户并发调用，必须各签各的——靠一个启动期的全局 token 做不到。</p>
+
+    <h3>签发：McpCallerToken</h3>
+    <div class="codebox">
+      <div class="hd"><span>McpCallerToken.java</span><span class="path">final class · 纯静态工具</span></div>
+<pre><span class="k">static String</span> <span class="f">forSubject</span>(<span class="t">String</span> subject, <span class="t">McpProperties</span> p) {
+    <span class="k">if</span> (subject == <span class="k">null</span> || !subject.<span class="f">startsWith</span>(<span class="s">"ltm-"</span>)) <span class="k">return null</span>;   <mark>// 只认已认证账号</mark>
+    <span class="t">Long</span> userId = p.<span class="f">userIds</span>().<span class="f">get</span>(subject.<span class="f">substring</span>(<span class="s">4</span>));  <mark>// tenant.account → 业务 id</mark>
+    <span class="t">String</span> secret = p.<span class="f">callerSecret</span>();
+    <span class="k">if</span> (userId == <span class="k">null</span> || userId &lt;= <span class="s">0</span> || secret == <span class="k">null</span> || secret.<span class="f">isBlank</span>())
+        <span class="k">return null</span>;                                          <mark>// 未映射 / 无密钥 → 拒绝</mark>
+    <span class="k">return</span> <span class="f">sign</span>(userId, secret);
+}
+
+<span class="k">static String</span> <span class="f">sign</span>(<span class="k">long</span> userId, <span class="t">String</span> secret) {
+    <span class="t">Mac</span> mac = <span class="t">Mac</span>.<span class="f">getInstance</span>(<span class="s">"HmacSHA256"</span>);
+    mac.<span class="f">init</span>(<span class="k">new</span> <span class="t">SecretKeySpec</span>(secret.<span class="f">getBytes</span>(UTF_8), <span class="s">"HmacSHA256"</span>));
+    <span class="k">byte</span>[] digest = mac.<span class="f">doFinal</span>(<span class="t">Long</span>.<span class="f">toString</span>(userId).<span class="f">getBytes</span>(UTF_8));
+    <span class="k">return</span> userId + <span class="s">":"</span> + <span class="t">HexFormat</span>.<span class="f">of</span>().<span class="f">formatHex</span>(digest);  <span class="c">// "6:ab12…"</span>
+}</pre>
+    </div>
+
+    <h3>注入：在 callAsync 的那一刻</h3>
+    <div class="codebox">
+      <div class="hd"><span>McpClientConfig.java · adapt() 内的匿名 McpTool</span><span class="path">每次工具调用都执行</span></div>
+<pre><span class="k">public</span> <span class="t">Mono</span>&lt;<span class="t">ToolResultBlock</span>&gt; <span class="f">callAsync</span>(<span class="t">ToolCallParam</span> call) {
+    <span class="k">if</span> (!protectedTool &amp;&amp; !call.<span class="f">getInput</span>().<span class="f">containsKey</span>(CALLER_TOKEN))
+        <span class="k">return super</span>.<span class="f">callAsync</span>(call);                    <span class="c">// 公共工具直连</span>
+    <span class="k">var</span> arguments = <span class="k">new</span> <span class="t">HashMap</span>&lt;&gt;(call.<span class="f">getInput</span>());
+    arguments.<span class="f">remove</span>(CALLER_TOKEN);                             <mark>// 先无条件删掉模型填的值</mark>
+    <span class="k">if</span> (protectedTool) {
+        <span class="k">var</span> ctx = call.<span class="f">getRuntimeContext</span>();                  <mark>// 取本次请求的身份</mark>
+        <span class="t">String</span> token = <span class="t">McpCallerToken</span>.<span class="f">forSubject</span>(ctx == <span class="k">null</span> ? <span class="k">null</span> : ctx.<span class="f">getUserId</span>(), properties);
+        <span class="k">if</span> (token == <span class="k">null</span>) <span class="k">return</span> <span class="t">Mono</span>.<span class="f">just</span>(<span class="t">ToolResultBlock</span>.<span class="f">error</span>(<span class="s">"当前账号未获此工具的访问授权"</span>));
+        arguments.<span class="f">put</span>(CALLER_TOKEN, token);                     <mark>// 再写入服务端签发的真值</mark>
+    }
+    <span class="k">return</span> remote.<span class="f">callTool</span>(tool.<span class="f">name</span>(), arguments)
+        .<span class="f">map</span>(<span class="t">McpContentConverter</span>::<span class="f">convertCallToolResult</span>)
+        .<span class="f">onErrorReturn</span>(<span class="t">ToolResultBlock</span>.<span class="f">error</span>(<span class="s">"远端工具调用失败"</span>));
+}</pre>
+    </div>
+
+    <div class="tip"><b>顺序是关键：</b>先 <code>remove</code> 再 <code>put</code>。模型就算在参数里塞了一个伪造的 <code>callerToken</code>，也会先被无条件删除，再换成按当前账号重算的值。单测专门用 <code>"forged"</code> 作输入验证了这一点。</div>
+
+    <h3>身份从哪里来</h3>
+    <p>链路是 <code>Basic 认证头 (demo.mcp:secret)</code> → <code>MemoryIdentity</code> 校验账号哈希 → 注入 subject <code>ltm-demo.mcp</code> → 作为请求 userId 进入 <code>RuntimeContext</code> → <code>forSubject</code> 去掉 <code>ltm-</code> 前缀查映射得到业务 userId <code>6</code> → 用 <code>caller-secret</code> 签出 <code>6:hmac…</code>。前缀 <code>ltm-</code> 本身就是"已通过认证"的标记。</p>
+  </section>
+
+  <!-- ======================= 06 ======================= -->
+  <section id="adapt">
+    <div class="kicker">06 · Two Faces of a Tool</div>
+    <h2>参数的两副面孔</h2>
+    <p class="lead">同一个受保护工具，模型看到的、模型返回的、服务端收到的，是三份不同的参数。理解这三份，就理解了"服务端注入"的全部。</p>
+
+    <div class="faces">
+      <div class="face">
+        <div class="lbl">01 · 服务端 tools/list 声明</div>
+        <h4>原始 schema</h4>
+        <ul>
+          <li>orderId <i>string</i></li>
+          <li>traceId <i>string</i></li>
+          <li>callerToken <i>身份</i></li>
+        </ul>
+      </div>
+      <div class="face">
+        <div class="lbl">02 · 模型可见（工具定义）</div>
+        <h4>convertMcpSchemaToParameters 剔除后</h4>
+        <ul>
+          <li>orderId <i>string</i></li>
+          <li>traceId <i>string</i></li>
+          <li class="hiddenparam">callerToken 已隐藏</li>
+        </ul>
+      </div>
+      <div class="face">
+        <div class="lbl">03 · 服务端 tools/call 实收</div>
+        <h4>callAsync 注入后</h4>
+        <ul>
+          <li>orderId <i>C846</i></li>
+          <li>traceId <i>有值则传</i></li>
+          <li class="injected">callerToken 6:hmac…</li>
+        </ul>
+      </div>
+    </div>
+
+    <p>判定"是否受保护"只看一件事：<code>inputSchema.properties</code> 里有没有声明 <code>callerToken</code>。</p>
+    <div class="codebox">
+      <div class="hd"><span>McpClientConfig.java · adapt()</span><span class="path">判定 + schema 转换</span></div>
+<pre><span class="k">var</span> schema = tool.<span class="f">inputSchema</span>();
+<span class="k">boolean</span> protectedTool = schema != <span class="k">null</span> &amp;&amp; schema.<span class="f">properties</span>() != <span class="k">null</span>
+        &amp;&amp; schema.<span class="f">properties</span>().<span class="f">containsKey</span>(CALLER_TOKEN);          <mark>// 只看 properties</mark>
+<span class="k">var</span> parameters = <span class="t">McpTool</span>.<span class="f">convertMcpSchemaToParameters</span>(schema, <span class="t">Set</span>.<span class="f">of</span>(CALLER_TOKEN)); <mark>// 同时从 properties 和 required 剔除</mark></pre>
+    </div>
+    <div class="note">只检查 <code>required</code> 会漏掉工具——mcp-test-server 把 <code>callerToken</code> 放在 properties 但未列入 required；模型可以填也没被强制。检查 properties 才能正确识别。签名是应用与该 Server 的业务约定，<b>不是 MCP 协议通用字段</b>。</div>
+  </section>
+
+  <!-- ======================= 07 ======================= -->
+  <section id="memory">
+    <div class="kicker">07 · The Subtle Bug</div>
+    <h2>记忆降级的坑：差一点清空了所有工具</h2>
+    <p class="lead">这是本次重写顺手修掉的一个隐蔽 bug，值得单独讲——因为它不是 MCP 代码，却在记忆不可用时把 MCP 工具一起弄没了。</p>
+
+    <div class="grid2">
+      <div class="card" style="border-color:#e7a98e;background:#fff8f4">
+        <h3 style="margin-top:0;color:#a5330f">旧实现</h3>
+        <p style="font-size:14px">长期记忆不可用时（账号关闭、授权复核失败、预算放不下记忆提示），中间件用 <code>List.of()</code> 直接替换整个工具列表——<b>把刚注册的 MCP 工具一并清掉</b>。</p>
+        <p style="font-size:14px;margin-bottom:0">症状：降级路径上外部工具静默消失，模型只剩空工具表，查订单这类能力无声失效。</p>
+      </div>
+      <div class="card" style="border-color:#8fd0ac;background:#f4fbf6">
+        <h3 style="margin-top:0;color:#0a5b34">新实现</h3>
+        <p style="font-size:14px">新增 <code>withoutMemorySave</code>，按工具名<b>精确移除</b> <code>memory_save</code>，其余工具（含全部 MCP 工具）继续参与预算计算和模型推理。</p>
+        <p style="font-size:14px;margin-bottom:0">依据工具名来自 <code>MemoryTools.SAVE_TOOL_NAME</code> 常量，不硬编码字符串，避免改名后失效。</p>
+      </div>
+    </div>
+
+    <div class="codebox">
+      <div class="hd"><span>TokenBudgetMiddleware.java · withoutMemorySave()</span><span class="path">精确过滤，不再清空</span></div>
+<pre><span class="k">private</span> <span class="t">ReasoningInput</span> <span class="f">withoutMemorySave</span>(<span class="t">ReasoningInput</span> input) {
+    <span class="k">if</span> (input.<span class="f">tools</span>() == <span class="k">null</span> || input.<span class="f">tools</span>().<span class="f">isEmpty</span>()) <span class="k">return</span> input;
+    <span class="k">var</span> tools = input.<span class="f">tools</span>().<span class="f">stream</span>()
+        .<span class="f">filter</span>(tool -&gt; !<span class="t">MemoryTools</span>.SAVE_TOOL_NAME.<span class="f">equals</span>(tool.<span class="f">getName</span>()))  <mark>// 只滤掉写记忆工具</mark>
+        .<span class="f">toList</span>();
+    <span class="k">return new</span> <span class="t">ReasoningInput</span>(input.<span class="f">messages</span>(), tools, input.<span class="f">options</span>());
+}</pre>
+    </div>
+    <div class="tip"><b>验证方式：</b>真实 E2E 特意用一个<b>未开启长期记忆</b>的账号发问，断言模型仍能看到 <code>list_orders</code>、且看不到 <code>memory_save</code>。这条断言把这个 bug 钉死了，以后再改这里会立刻失败。</div>
+  </section>
+
+  <!-- ======================= 08 ======================= -->
+  <section id="tradeoffs">
+    <div class="kicker">08 · Design Trade-offs</div>
+    <h2>设计取舍对比</h2>
+    <p class="lead">把关键维度上"旧版怎么做 / 新版怎么做 / 为什么改"摆在一起。这张表也是这次重写的核心价值清单。</p>
+
+    <div class="tblwrap">
+      <table>
+        <thead><tr><th>维度</th><th>旧版</th><th>新版</th><th>为什么</th></tr></thead>
+        <tbody>
+          <tr><td>工具发现</td><td><span class="tag old">写死 4 个工具名</span><br>presetParameters</td><td><span class="tag new">tools/list 动态发现</span></td><td>服务端改名 / 增删工具无需改客户端；写死时多写的 key 被静默忽略、新工具拿不到 token</td></tr>
+          <tr><td>身份注入时机</td><td><span class="tag old">启动期固定 demo=6</span></td><td><span class="tag new">调用期按 userId 现签</span></td><td>并发会话必须按各自账号签名，全局 token 会串号越权</td></tr>
+          <tr><td>注册目标</td><td><span class="tag old">外部 Toolkit Bean<br>+ 注入制造依赖</span></td><td><span class="tag new">agent.getToolkit()</span></td><td>SDK build 时复制 Toolkit，必须注册进 Agent 持有的那份</td></tr>
+          <tr><td>伪造防护</td><td><span class="tag old">schema 剔除字段</span></td><td><span class="tag new">剔除 + 执行层删除重签<br>+ 未绑定拒绝</span></td><td>模型自填 token 一律无效；匿名 / 未映射账号不发远端调用</td></tr>
+          <tr><td>记忆降级</td><td><span class="tag old">清空所有工具</span></td><td><span class="tag new">只移除 memory_save</span></td><td>降级不该让无关的 MCP 能力一起消失</td></tr>
+          <tr><td>失败恢复</td><td><span class="tag old">无</span></td><td><span class="tag new">30s 定时重连<br>+ 冲突整批回滚<br>+ 错误块降级</span></td><td>Server 晚启动可自愈；不留半成品工具；远端异常不拖垮问答</td></tr>
+          <tr><td>可观测</td><td><span class="tag old">仅日志</span></td><td><span class="tag new">connect.failure 计数<br>registered.tools 仪表</span></td><td>接入状态可监控、可告警</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- ======================= 09 ======================= -->
+  <section id="failure">
+    <div class="kicker">09 · Failure & Recovery</div>
+    <h2>失败与恢复</h2>
+    <p class="lead">商用级实现要求"冲突在正常路径上不发生、失败有明确语义、可观测、可恢复"。这一版把四条都落到了代码里。</p>
+
+    <ol class="steps">
+      <li><b>Server 晚启动 / 首次连接失败</b><p><code>@Scheduled</code> 每 30s 重试建连；只负责 connect，不重放业务调用；本地问答照常工作。<code>client != null</code> 保证成功后不再重复注册。</p></li>
+      <li><b>工具名与本地工具冲突</b><p>发现阶段检测到 <code>memory_save</code> 同名就抛异常，整批回滚，本地工具保持原对象引用不变（单测用 <code>assertSame</code> 验证）。</p></li>
+      <li><b>远端工具调用异常</b><p><code>onErrorReturn</code> 降级为一条 <code>ToolResultBlock.error("远端工具调用失败")</code>，模型能据此生成友好回复，不把异常冒泡到 SSE 流。</p></li>
+      <li><b>未获授权的账号</b><p><code>forSubject</code> 返回 null 时直接返回错误块，<b>根本不发起远端调用</b>——既不泄露服务端信息，也不浪费一次网络请求。</p></li>
+    </ol>
+
+    <div class="codebox">
+      <div class="hd"><span>application.yml · 重试配置</span><span class="path">默认关闭，需显式开启</span></div>
+<pre><span class="f">agent.mcp</span>:
+  <span class="f">enabled</span>: ${AGENT_MCP_ENABLED:<span class="s">false</span>}          <span class="c"># 默认关，避免未起 Server 时影响问答</span>
+  <span class="f">retry-delay</span>: ${AGENT_MCP_RETRY_DELAY:PT30S}   <span class="c"># 重连间隔</span>
+  <span class="f">caller-secret</span>: ${AGENT_MCP_CALLER_SECRET:}     <span class="c"># 空则拒绝签发身份</span></pre>
+    </div>
+  </section>
+
+  <!-- ======================= 10 ======================= -->
+  <section id="verify">
+    <div class="kicker">10 · Evidence</div>
+    <h2>验证证据</h2>
+    <p class="lead">结论不靠"看起来对"，靠单测与真实联调。以下数字来自本机实际执行，不是设计目标。</p>
+
+    <div class="metrics">
+      <div class="metric"><div class="big">74</div><div class="lbl">单元测试全部通过，0 失败 0 错误</div></div>
+      <div class="metric"><div class="big">7</div><div class="lbl">McpClientConfigTest 用例，覆盖动态发现 / 身份 / 并发 / 重连 / 冲突 / 降级</div></div>
+      <div class="metric warn"><div class="big">7</div><div class="lbl">真实 E2E 断言 PASS（mock 模型 + 真实 Server + 真实订单库）</div></div>
+    </div>
+
+    <h3>单测锁定的关键行为</h3>
+    <ul class="checks">
+      <li>开关关闭时完全不碰远端、不注册工具，仍保留本地 <code>memory_save</code></li>
+      <li>按 schema 的 <code>properties</code> 识别受保护工具，模型 schema 里剔除 <code>callerToken</code></li>
+      <li>模型自填 <code>"forged"</code> token 被覆盖为按当前用户签发的真值</li>
+      <li>虚拟线程并发下，同一工具被 org.a / org.b 调用各签各的 token，互不串号</li>
+      <li>未绑定 / 匿名 / 非 ltm 前缀账号即便自填 token 也不能触发远端调用</li>
+      <li>首次发现失败后定时重连可恢复，重复调用不重复注册，停机后不再重连</li>
+      <li>工具名冲突整批回滚，不覆盖本地工具、不注册半成品</li>
+    </ul>
+
+    <h3>真实 E2E 跑通的链路</h3>
+    <p>用一个未开启长期记忆的动态认证账号发问，7 项断言全过：SSE 完整返回、记忆关闭时 MCP 工具仍可用且 <code>memory_save</code> 被隐藏、工具 schema 无 <code>callerToken</code> 且密钥 / 签名值都不泄露、真实订单数据回灌模型、动态发现日志显示注册 10 个工具。脚本为 <code>scripts/verify_mcp_e2e.py</code>。</p>
+  </section>
+
+  <!-- ======================= 11 ======================= -->
+  <section id="config">
+    <div class="kicker">11 · Configuration</div>
+    <h2>配置参考</h2>
+    <p class="lead">全部配置集中在 <code>agent.mcp.*</code>，默认关闭。生产接入只需改环境变量，无需改代码。</p>
+
+    <div class="tblwrap">
+      <table>
+        <thead><tr><th>配置项</th><th>环境变量</th><th>默认</th><th>说明</th></tr></thead>
+        <tbody>
+          <tr><td><code>enabled</code></td><td><code>AGENT_MCP_ENABLED</code></td><td>false</td><td>总开关；关闭时对主链路零侵入</td></tr>
+          <tr><td><code>name</code></td><td><code>AGENT_MCP_NAME</code></td><td>mcp-test-server</td><td>客户端逻辑名，Toolkit 内注册键</td></tr>
+          <tr><td><code>url</code></td><td><code>AGENT_MCP_URL</code></td><td>127.0.0.1:8081/mcp</td><td>Streamable HTTP 端点</td></tr>
+          <tr><td><code>timeout</code></td><td><code>AGENT_MCP_TIMEOUT</code></td><td>10s</td><td>单次工具调用超时</td></tr>
+          <tr><td><code>init-timeout</code></td><td><code>AGENT_MCP_INIT_TIMEOUT</code></td><td>5s</td><td>建连与初始化超时</td></tr>
+          <tr><td><code>retry-delay</code></td><td><code>AGENT_MCP_RETRY_DELAY</code></td><td>PT30S</td><td>失败后重连间隔</td></tr>
+          <tr><td><code>caller-secret</code></td><td><code>AGENT_MCP_CALLER_SECRET</code></td><td>空</td><td>共享签名密钥，须与 Server 一致；为空拒绝签发</td></tr>
+          <tr><td><code>user-ids</code></td><td><code>SPRING_APPLICATION_JSON</code></td><td>空映射</td><td><code>tenant.account → userId</code>；带点的 key 用 JSON 传最稳</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="tip"><b>带点 key 的坑：</b><code>user-ids</code> 的键形如 <code>demo.mcp</code>，用环境变量名表达会有绑定歧义。E2E 里用 <code>SPRING_APPLICATION_JSON</code> 传 <code>{"agent.mcp.user-ids[demo.mcp]": 6}</code>，稳定可靠。</div>
+  </section>
+
+  <!-- ======================= 12 ======================= -->
+  <section id="boundary">
+    <div class="kicker">12 · Boundaries & Next</div>
+    <h2>边界与上线前待补</h2>
+    <p class="lead">明确"已经验证"与"仍需补齐"的分界，避免把演示结论当成生产结论。</p>
+
+    <div class="grid2">
+      <div class="card" style="border-color:#8fd0ac">
+        <h3 style="margin-top:0;color:#0a5b34">已验证</h3>
+        <ul class="checks" style="margin-bottom:0">
+          <li>动态发现、运行时签名、并发隔离、伪造防护</li>
+          <li>重连、冲突回滚、失败降级、关闭释放</li>
+          <li>记忆关闭时 MCP 工具仍可用</li>
+          <li>真实 Server + 真实订单库端到端回灌</li>
+        </ul>
+      </div>
+      <div class="card" style="border-color:#e7a98e">
+        <h3 style="margin-top:0;color:#a5330f">上线前仍需补齐</h3>
+        <ul class="checks" style="margin-bottom:0;list-style:none;padding:0">
+          <li style="padding-left:24px">❌ 占位密钥需替换为强随机值并走密钥管理，或改 mTLS / OAuth 服务间凭据</li>
+          <li style="padding-left:24px">❌ 已连接实例不热更新工具，Server 加工具需重启 / 重连</li>
+          <li style="padding-left:24px">❌ 压测、真实外部数据源、合规与权限审计未覆盖</li>
+          <li style="padding-left:24px">❌ 只接受信任 Server；Toolkit 内工具对模型全部可见</li>
+        </ul>
+      </div>
+    </div>
+
+    <div class="note"><b>改动这段代码的同步清单：</b>改工具判定逻辑 → 更新 <code>McpClientConfigTest</code> 的 schema 用例 + 重跑 E2E；改身份映射规则 → 更新 <code>McpCallerTokenTest</code> 的 forSubject 用例；改工具名常量 → 检查 <code>TokenBudgetMiddlewareTest</code> 的精确移除断言；改配置键 → 同步 <code>application.yml</code> 与 E2E 脚本的 <code>SPRING_APPLICATION_JSON</code>。</div>
+  </section>
+
+  <div class="foot">
+    <span>agent-learning · feature/mcp-client-integration · 实现走读</span>
+    <span>源码基准 <code>e4975bb / 6c23723</code> · 2026-12-16 本机验证</span>
+  </div>
+  </main>
+</div>
+
+<script>
+// 目录高亮：滚动时标记当前章节
+(function(){
+  var links=[].slice.call(document.querySelectorAll('.toc a'));
+  var secs=links.map(function(a){return document.querySelector(a.getAttribute('href'));});
+  function onScroll(){
+    var y=window.scrollY+120, cur=0;
+    secs.forEach(function(s,i){if(s&&s.offsetTop<=y)cur=i;});
+    links.forEach(function(a,i){a.classList.toggle('active',i===cur);});
+  }
+  window.addEventListener('scroll',onScroll,{passive:true}); onScroll();
+})();
+</script>
+</body>
+</html>
