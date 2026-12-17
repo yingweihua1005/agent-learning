@@ -61,7 +61,7 @@
             add(content,"h3","画像和偏好");
             if (data.enabled) {
                 const edit = row();
-                const key = select(edit, "属性", Object.entries(labels));
+                const key = select(edit, "属性", Object.keys(data.fields).map(k => [k, labels[k] || k]));
                 let value;
                 key.onchange = () => {
                     value?.remove();

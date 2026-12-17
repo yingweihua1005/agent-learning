@@ -76,3 +76,13 @@ ltm:
   embedding-model: ${MEMORY_EMBEDDING_MODEL:}
   # 向量检索最低相似度；低于该值的结果不进入召回候选。
   min-similarity: ${MEMORY_MIN_SIMILARITY:0.72}
+  # 保留带点的属性名。面板、模型提示和记录校验共用这份字典。
+  policy:
+    fields:
+      "[profile.occupation]": [后端工程师, 前端工程师, 开发工程师, 架构师, 产品经理, 测试工程师]
+      "[profile.stack]": [Java, Python, Go, JavaScript, Spring Boot, MySQL, Redis]
+      "[preference.language]": [中文, 英文, 日文]
+      "[preference.code]": [Java, Python, Go, JavaScript]
+      "[preference.detail]": [简洁, 详细]
+      "[preference.format]": [先说结论, 分步骤, 表格]
+      "[preference.solution]": [生产级, 商用级]

@@ -11,6 +11,9 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class MemoryStore {
 
+    @Resource
+    private MemoryPolicy policy;
+
     /** 数据库访问：所有记忆读写都走它，与轮次表共用同一个数据源。 */
     @Resource
     private JdbcTemplate db;
@@ -122,8 +125,9 @@ public class MemoryStore {
      * @param origin 来源：TOOL（模型主动调用工具）/ DISTILL（后台蒸馏）/ MANUAL（用户手动设置）
      */
     void apply(String user,Source source,MemoryPolicy.Candidate c,String origin) {
-        if (!MemoryPolicy.accepts(source.text,c,origin.equals("DISTILL"))) {
-            audit(user,"REJECT","policy",source.turn);
+        var decision = policy.evaluate(source.text, c, "DISTILL".equals(origin));
+        if (!decision.accepted()) {
+            audit(user, "REJECT", decision.reason().name(), source.turn);
             return;
         }
         if (c.key().equals("episode")) {
@@ -163,7 +167,7 @@ public class MemoryStore {
      * 因此同一条属性反复被提取只会留一行，不会堆出历史版本。
      *
      * @param user   用户标识
-     * @param key    属性名（{@code MemoryPolicy.FIELDS} 白名单内）
+     * @param key    属性名（{@code ltm.policy.fields} 白名单内）
      * @param value  属性值；屏蔽类操作传 null
      * @param origin 来源：TOOL / DISTILL / MANUAL / BLOCK / UNBLOCK
      * @param state  状态：ACTIVE / BLOCKED / EMPTY
@@ -287,8 +291,8 @@ public class MemoryStore {
             }
             case "SET","BLOCK","UNBLOCK" -> {
                 boolean save = cmd.action.equals("SET");
-                if (cmd.key==null || !MemoryPolicy.FIELDS.containsKey(cmd.key)
-                        || save && (!s.enabled || !MemoryPolicy.allowed(cmd.key,cmd.value)))
+                if (cmd.key==null || !policy.fields().containsKey(cmd.key)
+                        || save && (!s.enabled || !policy.allowed(cmd.key,cmd.value)))
                     throw new IllegalArgumentException("请检查记忆开关、属性和可选值");
                 if (cmd.action.equals("UNBLOCK") && db.queryForList("""
                     SELECT memory_key FROM agent_memory_item WHERE user_id=? AND memory_key=? AND state='BLOCKED'
@@ -314,7 +318,7 @@ public class MemoryStore {
     @Transactional(readOnly=true)
     public Map<String,Object> view(String user,long before) {
         var s = settings(user,false);
-        return Map.of("enabled",s.enabled,"revision",s.revision,"fields",MemoryPolicy.FIELDS,
+        return Map.of("enabled",s.enabled,"revision",s.revision,"fields",policy.fields(),
           "items",db.queryForList("""
             SELECT memory_key,value_text,state,origin,version,source_turn_id,expires_at FROM agent_memory_item
             WHERE user_id=? AND state<>'EMPTY' AND (expires_at IS NULL OR expires_at>NOW()) ORDER BY memory_key

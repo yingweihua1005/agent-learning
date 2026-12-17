@@ -1,6 +1,9 @@
 package com.ai.agentlearning;
 
+import static org.junit.jupiter.api.Assertions.*;
+import com.ai.agentlearning.memory.MemoryPolicy;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.TestPropertySource;
 
@@ -29,7 +32,10 @@ import org.springframework.test.context.TestPropertySource;
 class ApplicationContextTest {
 
     @Test
-    void contextLoads() {
-        // 上下文能起来即证明装配无误。
+    void bindsTheSameFieldNamesForModelAndForm(@Autowired MemoryPolicy policy) {
+        assertTrue(policy.allowed("preference.language", "英文"));
+        assertTrue(policy.allowed("profile.stack", "JavaScript"));
+        assertFalse(policy.allowed("preference.language", "JavaScript"));
+        assertTrue(policy.guide().contains("preference.language"));
     }
 }

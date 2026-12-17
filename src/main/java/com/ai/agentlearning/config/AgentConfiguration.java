@@ -4,6 +4,8 @@ import com.ai.agentlearning.memory.ContextRecoveryMiddleware;
 import com.ai.agentlearning.memory.GuardedCompactionMiddleware;
 import com.ai.agentlearning.memory.LongTermMemoryMiddleware;
 import com.ai.agentlearning.memory.MemoryTools;
+import com.ai.agentlearning.memory.MemoryPolicy;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import com.ai.agentlearning.token.InputTokenBudgetMiddleware;
 import io.agentscope.core.ReActAgent;
 import io.agentscope.core.model.GenerateOptions;
@@ -23,6 +25,7 @@ import org.springframework.context.annotation.Configuration;
  * 长期记忆则落在 MySQL，由注入中间件每轮按预算临时注入，不写回 Redis。
  */
 @Configuration
+@EnableConfigurationProperties(MemoryPolicy.class)
 public class AgentConfiguration {
 
     /**
@@ -71,11 +74,12 @@ public class AgentConfiguration {
     @Bean
     ReActAgent agent(OpenAIChatModel chatModel, AgentStateStore agentStateStore,
             ContextRecoveryMiddleware contextRecovery, GuardedCompactionMiddleware guardedCompaction,
-            LongTermMemoryMiddleware longTermMemory, InputTokenBudgetMiddleware inputTokenBudget) {
+            LongTermMemoryMiddleware longTermMemory, InputTokenBudgetMiddleware inputTokenBudget,
+            MemoryPolicy policy) {
         // 记忆工具：模型发现用户稳定信息时主动调用 memory_save 提交候选。
         // 工具只写本轮内存态（MemoryRun.pending），真正落库由成功轮次复核后执行。
         Toolkit toolkit = new Toolkit();
-        toolkit.registerTool(new MemoryTools());
+        toolkit.registerTool(new MemoryTools(policy));
         return ReActAgent.builder()
                 .name("learning-agent")
                 .sysPrompt("你是一个简洁、准确的问答助手。")
