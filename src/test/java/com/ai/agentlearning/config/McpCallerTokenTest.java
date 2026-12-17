@@ -4,7 +4,6 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.charset.StandardCharsets;
-import java.time.Duration;
 import java.util.Map;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
@@ -49,14 +48,12 @@ class McpCallerTokenTest {
     @Test
     @DisplayName("forSubject 仅对已绑定账号签名")
     void forSubjectSignsOnlyBoundAccounts() {
-        var props = new McpProperties(true, "t", "http://x", Duration.ofSeconds(1),
-                Duration.ofSeconds(1), Map.of("demo.mcp", 6L), SECRET);
+        var props = new McpProperties.Client("t", "http://x", Map.of("demo.mcp", 6L), SECRET);
         assertEquals(McpCallerToken.sign(6, SECRET), McpCallerToken.forSubject("ltm-demo.mcp", props));
         assertEquals(null, McpCallerToken.forSubject("ltm-unknown", props));
         assertEquals(null, McpCallerToken.forSubject("demo.mcp", props));
         assertEquals(null, McpCallerToken.forSubject(null, props));
-        var noSecret = new McpProperties(true, "t", "http://x", Duration.ofSeconds(1),
-                Duration.ofSeconds(1), Map.of("demo.mcp", 6L), "");
+        var noSecret = new McpProperties.Client("t", "http://x", Map.of("demo.mcp", 6L), "");
         assertEquals(null, McpCallerToken.forSubject("ltm-demo.mcp", noSecret));
     }
 

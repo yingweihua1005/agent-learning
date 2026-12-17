@@ -171,7 +171,7 @@ class TokenBudgetMiddlewareTest {
     @DisplayName("记忆不可用仅移除写记忆工具")
     void memoryUnavailableKeepsOtherTools() throws Exception {
         var saveTool = ToolSchema.builder().name("memory_save").description("save").build();
-        var mcpTool = ToolSchema.builder().name("get_order").description("order").build();
+        var mcpTool = ToolSchema.builder().name("first__get_order").description("order").build();
         var input = new ReasoningInput(List.of(), List.of(saveTool, mcpTool), null);
         var method = TokenBudgetMiddleware.class.getDeclaredMethod("withoutMemorySave", ReasoningInput.class);
         method.setAccessible(true);
@@ -179,7 +179,7 @@ class TokenBudgetMiddlewareTest {
         @SuppressWarnings("unchecked")
         ReasoningInput result = (ReasoningInput) method.invoke(middleware, input);
 
-        assertEquals(List.of("get_order"), result.tools().stream().map(ToolSchema::getName).toList());
+        assertEquals(List.of("first__get_order"), result.tools().stream().map(ToolSchema::getName).toList());
         assertEquals(2, input.tools().size());
     }
 

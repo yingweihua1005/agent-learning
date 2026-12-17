@@ -1,6 +1,6 @@
 """验证 MCP Streamable HTTP 客户端接入：本地 mock 模型 + 真实 mcp-test-server + 真实订单库。
 
-覆盖新版实现的三个关键契约（commit e4975bb）：
+覆盖单端点兼容配置的三个关键契约：
 1. tools/list 动态发现：服务端工具自动注册进 Toolkit，代码无工具名硬编码。
 2. 运行时按用户签名：受保护工具的 callerToken 按 RuntimeContext 的 ltm-<账号> 查映射后签发，
    模型可见的工具 schema 中不含 callerToken（服务端注入、模型不可伪造）。
@@ -24,8 +24,10 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-SECRET = "dev-shared-secret-change-me"
-MCP_URL = "http://127.0.0.1:8081/mcp"
+SECRET = os.environ["AGENT_MCP_CALLER_SECRET"]
+CLIENT_ID = os.environ.get("AGENT_MCP_NAME", "mcp-test-server")
+MODEL_TOOL = CLIENT_ID + "__list_orders"
+MCP_URL = os.environ.get("AGENT_MCP_URL", "http://127.0.0.1:8081/mcp")
 USER = "6"  # mcp-test-server 中 userId=6 的演示账号，名下已有订单
 # 动态测试账号：默认未开启长期记忆，用于验证"记忆关闭时 MCP 工具仍可用"。
 # 不写 agent_memory_settings，避免污染已有账户，也无需 sql_exec 改库。
@@ -85,7 +87,7 @@ class MockModel(BaseHTTPRequestHandler):
         content = str(last.get("content", ""))
         if "订单" in content and tools:
             tool = {"index": 0, "id": "call_mcp_1", "type": "function",
-                    "function": {"name": "list_orders", "arguments": "{}"}}
+                    "function": {"name": MODEL_TOOL, "arguments": "{}"}}
             self.sse([({"role": "assistant", "tool_calls": [tool]}, None),
                       ({}, "tool_calls")])
             return
@@ -158,6 +160,7 @@ def main():
         "AGENT_MODEL_NAME": "mock",
         "AGENT_MCP_ENABLED": os.environ.get("VERIFY_MCP_ENABLED", "true"),
         "AGENT_MCP_URL": MCP_URL,
+        "AGENT_MCP_NAME": CLIENT_ID,
         "AGENT_MCP_CALLER_SECRET": SECRET,
         # 带点的 key 用 SPRING_APPLICATION_JSON 传，避免环境变量的点号绑定歧义。
         "SPRING_APPLICATION_JSON": json.dumps({
@@ -191,7 +194,7 @@ def main():
         schema_text = json.dumps(functions, ensure_ascii=False)
 
         # 断言 1：记忆关闭时 MCP 工具仍下发，memory_save 被隐藏（新版 withoutMemorySave 修复点）。
-        assert "list_orders" in names, "list_orders 未注册为工具: " + schema_text[:600]
+        assert MODEL_TOOL in names and "list_orders" not in names, "list_orders 未注册为工具: " + schema_text[:600]
         assert "memory_save" not in names, "未开启记忆时不应下发 memory_save"
         print("PASS 未启用长期记忆：MCP 工具可用且 memory_save 已隐藏")
 
@@ -202,6 +205,8 @@ def main():
             params = fn.get("parameters", {})
             assert "callerToken" not in params.get("properties", {}), fn["name"]
             assert "callerToken" not in params.get("required", []), fn["name"]
+            assert "traceId" not in params.get("properties", {}), fn["name"]
+            assert "traceId" not in params.get("required", []), fn["name"]
         print("PASS 工具参数未暴露 callerToken 或签名密钥")
 
         # 断言 3：工具结果回灌模型，且含真实订单数据（证明运行时签名有效、越权过滤通过）。

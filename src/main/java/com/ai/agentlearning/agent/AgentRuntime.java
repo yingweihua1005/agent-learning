@@ -116,7 +116,9 @@ public class AgentRuntime {
             context.put(TokenBudgetMiddleware.CONVERSATION_SUMMARY, summary);
         }
         memoryRecall.prepare(run);
-        context.put(MemoryRun.KEY,run);
+        context.put(MemoryRun.KEY, run);
+        // 由平台的真实轮次关联 MCP 日志，不接受模型传入的追踪标识。
+        if (run.turn != null) context.put("turnId", run.turn);
         return agent.streamEvents(question, context);
     }
 

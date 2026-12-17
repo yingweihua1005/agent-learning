@@ -91,7 +91,7 @@ ltm:
 agent.mcp:
   # 仅连接受信任的服务，默认关闭。
   enabled: ${AGENT_MCP_ENABLED:false}
-  # MCP 客户端逻辑名。
+  # 单服务兼容配置。name 用作 clientId，模型可见名称为 clientId__原名。
   name: ${AGENT_MCP_NAME:mcp-test-server}
   # Streamable HTTP 端点；mcp-test-server 默认在 /mcp。
   url: ${AGENT_MCP_URL:http://127.0.0.1:8081/mcp}
@@ -99,8 +99,22 @@ agent.mcp:
   timeout: ${AGENT_MCP_TIMEOUT:10s}
   # 建连与初始化超时，仅启动阶段生效。
   init-timeout: ${AGENT_MCP_INIT_TIMEOUT:5s}
-  # 初次接入失败后按此间隔重试，成功后不重复注册。
-  retry-delay: ${AGENT_MCP_RETRY_DELAY:PT30S}
+  # 含首次尝试，默认等待 1、2、4 秒。耗尽后终止启动。
+  startup-max-attempts: ${AGENT_MCP_STARTUP_MAX_ATTEMPTS:4}
+  startup-backoff-ms: ${AGENT_MCP_STARTUP_BACKOFF_MS:1000}
+  # 配置 clients 后替代单端点配置。各自独立设置密钥及账号映射，不继承其他来源的授权。
+  # clients:
+  #   - id: first
+  #     url: ${FIRST_MCP_URL}
+  #     caller-secret: ${FIRST_MCP_SECRET}
+  #     user-ids:
+  #       "[demo.mcp]": 6
+  #   - id: second
+  #     url: ${SECOND_MCP_URL}
+  #     caller-secret: ${SECOND_MCP_SECRET}
+  #     user-ids:
+  #       "[demo.mcp]": 6
+  # exclude-tools: [second__list_orders]  # 完整名只排除一个来源，原名排除所有来源
   # 受保护工具要求的服务端共享密钥；为空则拒绝签发身份。
   caller-secret: ${AGENT_MCP_CALLER_SECRET:}
   # 认证账号（ltm-<tenant.account>）到业务 userId 的映射；未映射账号不能调用受保护工具。

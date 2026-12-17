@@ -14,6 +14,31 @@ MySQL 的 `turn` 表按轮保存问答，Redis 缓存近期原文。较早的成
 
 Java 包名为 `com.ai.agentlearning`。工程按 `controller`、`service`/`service.impl`、`repository`、`mapper`、`entity`、`dto` 分层；AgentScope 运行封装放在 `agent`，Spring 和 MyBatis-Plus 装配放在 `config`。
 
+## MCP 工具接入与团队分享
+
+[打开 14 页演示稿](docs/Agent调用MCP-整体设计与实现分享.html) · [按代码走读](docs/mcp-implementation-walkthrough.html) · [配置示例](src/main/resources/application.yml)
+
+用浏览器打开本地 HTML。方向键翻页，按 T 看目录，按 N 看讲者备注，按 F 全屏。第 4 页讲同名工具，第 7 页切换账号，第 12 页运行双服务演示。
+
+- **启动注册**　从 `McpToolkitConfig.registerOnce` 看起。每个客户端独占一个 SDK Toolkit，模型使用 `clientId__工具原名`，MCP Server 收到原名。McpToolRegistrar 先检查整批名称再写入 Agent。
+- **请求执行**　`IdentityGuardedTool` 对模型隐藏 `callerToken` 和 `traceId`。按当前来源的账号映射签名，使用服务端声明的参数传递轮次，签名只在出站边界加入。
+- **迁移**　默认关闭，单服务沿用 `AGENT_MCP_ENABLED`、`AGENT_MCP_NAME`、`AGENT_MCP_URL`、`AGENT_MCP_CALLER_SECRET` 和 `user-ids`。单服务也带前缀，需更新硬编码旧名的提示词及脚本。配置非空 `agent.mcp.clients` 后，每项单独配置 `id`、`url`、`caller-secret` 和 `user-ids`。可用 `exclude-tools` 按全名或原名筛选。
+- **启动失败**　启用 MCP 后必须全部接入。网络错误默认等待 1、2、4 秒，最多尝试四次。可调整 `AGENT_MCP_STARTUP_MAX_ATTEMPTS` 和 `AGENT_MCP_STARTUP_BACKOFF_MS`。旧版 `AGENT_MCP_RETRY_DELAY` 已移除。业务调用不自动重放。
+
+### 双服务现场演示
+
+需要 JDK 21、Maven、Python 3、支持 traceId 的 mcp-test-server JAR 和已初始化的本地测试库（用户 6 有演示订单）。请使用测试库的只读账号。无需启动问答应用、模型或 Redis。
+
+```bash
+mvn test
+export MCP_SERVER_JAR=/path/to/mcp-test-server.jar
+python3 -B scripts/demo_mcp.py
+```
+
+脚本启动两个本机进程，分别使用独立临时密钥。故意延迟 first，恢复后通过真实 Toolkit 分别调用 `first__list_orders` 和 `second__list_orders`，检查服务端原名、轮次与订单结果并关闭进程。两次查询都应通过，两个服务各记录一次自己的轮次。
+
+另有单服务问答脚本 `scripts/verify_mcp_e2e.py`，使用模拟模型和真实问答应用。该脚本会写入测试会话，需先打包、启动单个测试服务、准备独立 MySQL 和 Redis，并在运行脚本前导出与服务端一致的 `AGENT_MCP_CALLER_SECRET`。它与以上双服务演示的验证范围不同。
+
 ## 长期记忆
 
 [配置、数据流、删除语义与验收说明](docs/long-term-memory.md)。默认兼容原单用户问答，未配置独立账户时禁用长期记忆。配置账户后使用 HTTP Basic 登录，页面左侧可打开「管理长期记忆」。仅在可信内网或 HTTPS 终止代理后部署。

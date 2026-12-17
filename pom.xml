@@ -24,6 +24,12 @@
     </properties>
 
     <dependencies>
+        <!-- 只用于 MCP 启动发现，绝不重放业务调用。 -->
+        <dependency>
+            <groupId>io.github.resilience4j</groupId>
+            <artifactId>resilience4j-retry</artifactId>
+            <version>2.4.0</version>
+        </dependency>
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-web</artifactId>

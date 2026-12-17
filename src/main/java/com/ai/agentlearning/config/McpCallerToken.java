@@ -10,7 +10,7 @@ import javax.crypto.spec.SecretKeySpec;
 final class McpCallerToken {
     private McpCallerToken() {}
 
-    static String forSubject(String subject, McpProperties properties) {
+    static String forSubject(String subject, McpProperties.Client properties) {
         if (subject == null || !subject.startsWith("ltm-")) return null;
         Long userId = properties.userIds().get(subject.substring("ltm-".length()));
         String secret = properties.callerSecret();

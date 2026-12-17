@@ -45,13 +45,13 @@ public class AgentConfiguration {
      * 创建 ReAct 推理引擎并接入按会话持久化的状态存储。
      * 引擎由请求共享；每次调用通过 RuntimeContext 选择对应的对话状态。
      *
-     * <p>Toolkit 在方法内创建并交给 Agent：SDK 构造 ReActAgent 时会持有这份 Toolkit，
-     * 因此 MCP 工具必须注册到 {@code agent.getToolkit()} 返回的同一实例，而不能注册到外部 Bean。
-     * 构造后再调 {@code mcp.register(...)} 完成 MCP 工具接入，初次连接与失败重试都走这条路径。
+     * <p>本地工具在创建 Agent 前注册。构建完成后，以推理所用的 Toolkit 为准，
+     * MCP 工具统一注册到 {@code agent.getToolkit()}。
+     * 构造后再调 {@code mcp.register(...)} 完成 MCP 工具接入，复用已发现的工具，不重复联网。
      */
     @Bean
     ReActAgent agent(OpenAIChatModel chatModel, AgentStateStore agentStateStore,
-            TokenBudgetMiddleware tokenBudgetMiddleware, McpClientConfig mcp) {
+            TokenBudgetMiddleware tokenBudgetMiddleware, McpToolRegistrar mcp, McpProperties settings) {
         var toolkit = new Toolkit();
         toolkit.registerTool(new MemoryTools());
         var agent = ReActAgent.builder().toolkit(toolkit).maxIters(5)
@@ -74,8 +74,8 @@ public class AgentConfiguration {
                 // 这是短期记忆"按消息数裁剪"之外、覆盖 system/本轮问题/工具定义的最后一道防线。
                 .middleware(tokenBudgetMiddleware)
                 .build();
-        // ReActAgent 构造时会持有 Toolkit；初次连接和失败重试都要注册到推理实际使用的那一份。
-        mcp.register(agent.getToolkit());
+        // ReActAgent 构造时会持有 Toolkit；在发布 Bean 前一次性合并工具，保留 memory_save。
+        mcp.register(agent.getToolkit(), settings.excludeTools());
         return agent;
     }
 }
