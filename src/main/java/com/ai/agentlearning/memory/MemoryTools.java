@@ -19,6 +19,7 @@ public class MemoryTools {
             run.usedTool = true;
             var candidate = new MemoryPolicy.Candidate(key,value,evidence);
             if (!MemoryPolicy.accepts(run.question,candidate,false)) return "未通过校验，请勿重试";
+            // 收集候选记忆放 pending 中，此时并不写入，等待回答成功后统一写入
             run.pending.put(key,candidate);
             return "已收集候选，回答成功后才提交，不能确认已保存";
         }
