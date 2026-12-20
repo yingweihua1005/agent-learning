@@ -1,17 +1,8 @@
-"""验证 MCP Streamable HTTP 客户端接入：本地 mock 模型 + 真实 mcp-test-server + 真实订单库。
-
-覆盖单端点兼容配置的三个关键契约：
-1. tools/list 动态发现：服务端工具自动注册进 Toolkit，代码无工具名硬编码。
-2. 运行时按用户签名：受保护工具的 callerToken 按 RuntimeContext 的 ltm-<账号> 查映射后签发，
-   模型可见的工具 schema 中不含 callerToken（服务端注入、模型不可伪造）。
-3. 记忆关闭时 MCP 工具仍可用：TokenBudgetMiddleware 只移除 memory_save，不清空其它工具。
-
-流程：起本地 OpenAI 协议 mock 模型 → 以 AGENT_MCP_ENABLED=true 启动 agent-learning jar →
-POST /api/ask 发问 → 解析 SSE 与模型收到的工具定义，逐项断言。
+"""Manager 集成测试。模型仅按脚本产生工具调用，真实执行由 AgentScope、应用、MySQL、Redis 和 MCP 完成。
+必须使用带订单和 cs_ticket_demo.sql 的独立测试库。并行用屏障验证，不根据总耗时猜测。
 """
 import base64
 import hashlib
-import hmac
 import http.client
 import json
 import os
@@ -26,15 +17,21 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 SECRET = os.environ["AGENT_MCP_CALLER_SECRET"]
 CLIENT_ID = os.environ.get("AGENT_MCP_NAME", "mcp-test-server")
-MODEL_TOOL = CLIENT_ID + "__list_orders"
+PREFIX = CLIENT_ID + "__"
+ORDER = "ORD-202611-0014"
+TICKET = "TKT-20261110-0001"
+UNLINKED = "TKT-20261111-0002"
+# 只在两路都已发起、均未收到响应时放行，串行执行将导致 BrokenBarrierError。
+barrier = threading.Barrier(2, timeout=6)
+errors = []
+trace = []
+
 MCP_URL = os.environ.get("AGENT_MCP_URL", "http://127.0.0.1:8081/mcp")
 USER = "6"  # mcp-test-server 中 userId=6 的演示账号，名下已有订单
 # 动态测试账号：默认未开启长期记忆，用于验证"记忆关闭时 MCP 工具仍可用"。
 # 不写 agent_memory_settings，避免污染已有账户，也无需 sql_exec 改库。
 LTM_ACCOUNT = f"demo.mcp-{time.time_ns()}"
 LTM_SECRET = "a-very-long-demo-access-key-1234567890"
-
-model_calls = {"tool_schemas_seen": [], "got_tool_result": False}
 
 
 class MockModel(BaseHTTPRequestHandler):
@@ -72,27 +69,112 @@ class MockModel(BaseHTTPRequestHandler):
             self.reply({"choices": [{"message": {"content": '{"memories":[]}'},
                         "finish_reason": "stop"}]})
             return
-        # 收集每一轮模型看到的工具定义（首轮工具列表 + 工具结果回灌轮）。
-        if tools:
-            model_calls["tool_schemas_seen"].extend(tools)
-        last = msgs[-1] if msgs else {}
-        # 工具结果回灌：最后一条是 role=tool
-        if last.get("role") == "tool":
-            model_calls["got_tool_result"] = True
-            model_calls["tool_result_content"] = str(last.get("content", ""))
-            text = "已查询到你的订单，见工具返回的订单列表。"
-            self.sse([({"role": "assistant", "content": text}, None), ({}, "stop")])
+        try:
+            self.respond(msgs, tools)
+        except Exception as error:
+            errors.append(repr(error))
+            self.say("验收失败")
+
+    def say(self, text):
+        self.sse([({"role": "assistant", "content": text}, None), ({}, "stop")])
+
+    def call(self, *calls):
+        items = [{"index": i, "type": "function", "id": f"call_{len(trace)}_{i}",
+                  "function": {"name": name, "arguments": json.dumps(args, ensure_ascii=False)}}
+                 for i, (name, args) in enumerate(calls)]
+        self.sse([({"role": "assistant", "tool_calls": items}, None), ({}, "tool_calls")])
+
+    def respond(self, msgs, tools):
+        schemas = json.dumps(tools)
+        assert all(x not in schemas for x in (SECRET, "callerToken", "traceId", "memory_save"))
+        names = {item["function"]["name"] for item in tools}
+        q = next(m["content"] for m in reversed(msgs) if m["role"] == "user")
+        # 历史可能包含上一轮的 tool 消息，只处理最近一条用户原话之后的结果。
+        last_user = max(i for i, m in enumerate(msgs) if m["role"] == "user")
+        results = [m["content"] for m in msgs[last_user + 1:] if m["role"] == "tool"]
+        if names == {"order_agent", "ticket_agent"}:
+            trace.append("manager")
+            assert "session_id" not in schemas and "userId" not in schemas
+            if q == "你好":
+                return self.say("直接回答")
+            if not results:
+                if q == "查订单详情":
+                    return self.call(("order_agent", {"message": "查指定详情，缺单号"}))
+                if q == ORDER:
+                    assert "请补充订单号" in str(msgs[:last_user])
+                    return self.call(("order_agent", {"message": "查订单 " + ORDER}))
+                if q == "编造编号测试":
+                    return self.call(("order_agent", {"message": "查订单 " + ORDER}))
+                if q == "工单超时测试":
+                    return self.call(("order_agent", {"message": "并发查询我的订单"}),
+                                     ("ticket_agent", {"message": "并发查询我的工单，延迟响应"}))
+                if "同时" in q:
+                    return self.call(("order_agent", {"message": "并发查询我的订单"}),
+                                     ("ticket_agent", {"message": "并发查询我的工单"}))
+                if "工单" in q:
+                    return self.call(("ticket_agent", {"message": "查工单 " + (UNLINKED if "无关联" in q else TICKET)}))
+                return self.call(("order_agent", {"message": "查我的订单"}))
+            by_agent = {v["agentId"]: v for v in map(json.loads, results)}
+            assert "子任务内部文字" not in str(results)
+            assert "[mcp-timing]" not in str(results) and "maskedPhone" not in str(results)
+            if q in ("查订单详情", "编造编号测试"):
+                assert by_agent["order_agent"]["status"] == "NEED_INPUT", by_agent
+                return self.say("请补充订单号")
+            if q == "工单超时测试":
+                assert by_agent["ticket_agent"]["status"] == "TIMEOUT", by_agent
+                assert ORDER in str(by_agent["order_agent"]["data"])
+                return self.say("主助手汇总完成，工单超时")
+            if "ticket_agent" in by_agent:
+                t = by_agent["ticket_agent"]
+                if q == "查订单详情":
+                    return self.call(("order_agent", {"message": "查指定详情，缺单号"}))
+                if q == ORDER:
+                    assert "请补充订单号" in str(msgs[:last_user])
+                    return self.call(("order_agent", {"message": "查订单 " + ORDER}))
+                if q == "编造编号测试":
+                    return self.call(("order_agent", {"message": "查订单 " + ORDER}))
+                if q == "工单超时测试":
+                    return self.call(("order_agent", {"message": "并发查询我的订单"}),
+                                     ("ticket_agent", {"message": "并发查询我的工单，延迟响应"}))
+                if "同时" in q:
+                    assert len(results) == 2 and TICKET in str(t["data"])
+                else:
+                    if "无关联" in q:
+                        assert t["status"] == "COMPLETED" and not t["data"].get("orderNo")
+                        assert len(results) == 1
+                        return self.say("主助手汇总完成，无关联订单")
+                    assert t["data"]["orderNo"] == ORDER and t["data"]["status"] == "PROCESSING", t
+                    if len(results) == 1:
+                        return self.call(("order_agent", {"message": "查订单 " + t["data"]["orderNo"]}))
+            o = by_agent["order_agent"]
+            assert o["status"] == "COMPLETED" and ORDER in str(o["data"]), o
+            return self.say("主助手汇总完成")
+
+        order = names == {PREFIX + "list_orders", PREFIX + "get_order"}
+        assert order or names == {PREFIX + "list_tickets", PREFIX + "get_ticket"}, names
+        trace.append("order" if order else "ticket")
+        assert "仅限主助手" not in str(msgs)
+        if "缺单号" in q:
+            return self.say("子任务内部文字")
+        if "延迟响应" in q:
+            barrier.wait()
+            time.sleep(5)
+            self.close_connection = True
             return
-        # 首轮：识别到"订单"就调用 list_orders
-        content = str(last.get("content", ""))
-        if "订单" in content and tools:
-            tool = {"index": 0, "id": "call_mcp_1", "type": "function",
-                    "function": {"name": MODEL_TOOL, "arguments": "{}"}}
-            self.sse([({"role": "assistant", "tool_calls": [tool]}, None),
-                      ({}, "tool_calls")])
-            return
-        self.sse([({"role": "assistant", "content": "你好，我是问答助手。"}, None),
-                  ({}, "stop")])
+        if results:
+            if "NEED_INPUT" in str(results):
+                return self.say("子任务内部文字")
+            assert (ORDER if order else (UNLINKED if UNLINKED in q else TICKET)) in str(results), str(results)[:240]
+            return self.say("子任务内部文字")
+        if "并发" in q:
+            barrier.wait()
+        if order and ORDER in q:
+            return self.call((PREFIX + "get_order", {"orderId": ORDER}))
+        if not order and UNLINKED in q:
+            return self.call((PREFIX + "get_ticket", {"ticketNo": UNLINKED}))
+        if not order and TICKET in q:
+            return self.call((PREFIX + "get_ticket", {"ticketNo": TICKET}))
+        return self.call((PREFIX + ("list_orders" if order else "list_tickets"), {}))
 
 
 def free_port():
@@ -123,9 +205,9 @@ def basic_header():
     return "Basic " + base64.b64encode(cred.encode()).decode()
 
 
-def ask(app_port, question, req_id):
+def ask(app_port, question, req_id, session=None):
     conn = http.client.HTTPConnection("127.0.0.1", app_port, timeout=90)
-    payload = json.dumps({"question": question, "requestId": req_id})
+    payload = json.dumps({"question": question, "requestId": req_id, "sessionId": session})
     headers = {"Content-Type": "application/json", "Authorization": basic_header(),
                "X-Agent-Request": "1"}
     conn.request("POST", "/api/ask", payload, headers)
@@ -158,7 +240,8 @@ def main():
         "AGENT_MODEL_BASE_URL": f"http://127.0.0.1:{model_port}/v1",
         "AGENT_MODEL_API_KEY": "test",
         "AGENT_MODEL_NAME": "mock",
-        "AGENT_MCP_ENABLED": os.environ.get("VERIFY_MCP_ENABLED", "true"),
+        "AGENT_TASK_TIMEOUT": "3s",
+        "AGENT_MCP_ENABLED": "true",
         "AGENT_MCP_URL": MCP_URL,
         "AGENT_MCP_NAME": CLIENT_ID,
         "AGENT_MCP_CALLER_SECRET": SECRET,
@@ -183,47 +266,46 @@ def main():
         assert wait_http(app_port), "app 启动超时，日志:\n" + log.read_text()[-3000:]
         print("PASS app 启动并就绪")
 
-        # requestId 必须唯一：agent_learning 是持久库，固定键会命中幂等重放、跳过真实模型调用。
-        req_id = "mcp-e2e-" + str(int(time.time() * 1000))
-        raw = ask(app_port, "查一下我的订单", req_id)
-        assert "event:done" in raw, raw[:600]
-        print("PASS /api/ask 返回完整 SSE")
-
-        functions = [item["function"] for item in model_calls["tool_schemas_seen"]]
-        names = {fn["name"] for fn in functions}
-        schema_text = json.dumps(functions, ensure_ascii=False)
-
-        # 断言 1：记忆关闭时 MCP 工具仍下发，memory_save 被隐藏（新版 withoutMemorySave 修复点）。
-        assert MODEL_TOOL in names and "list_orders" not in names, "list_orders 未注册为工具: " + schema_text[:600]
-        assert "memory_save" not in names, "未开启记忆时不应下发 memory_save"
-        print("PASS 未启用长期记忆：MCP 工具可用且 memory_save 已隐藏")
-
-        # 断言 2：凭据既不以密钥也不以签名值出现在模型工具定义；schema 无 callerToken 字段。
-        token = USER + ":" + hmac.new(SECRET.encode(), USER.encode(), "sha256").hexdigest()
-        assert SECRET not in schema_text and token not in schema_text, "凭据泄露到模型工具定义"
-        for fn in functions:
-            params = fn.get("parameters", {})
-            assert "callerToken" not in params.get("properties", {}), fn["name"]
-            assert "callerToken" not in params.get("required", []), fn["name"]
-            assert "traceId" not in params.get("properties", {}), fn["name"]
-            assert "traceId" not in params.get("required", []), fn["name"]
-        print("PASS 工具参数未暴露 callerToken 或签名密钥")
-
-        # 断言 3：工具结果回灌模型，且含真实订单数据（证明运行时签名有效、越权过滤通过）。
-        assert model_calls["got_tool_result"], "工具结果未回灌模型"
-        tool_result = model_calls.get("tool_result_content", "")
-        assert "ORD-" in tool_result or "orderId" in tool_result or "amount" in tool_result, \
-            "工具结果不含真实订单数据: " + tool_result[:400]
-        print("PASS 运行时签名有效，真实订单数据返回并回灌模型")
-
-        # 断言 4：应用日志显示动态发现建连成功（listTools 拉回的工具数 > 0）。
+        for i, (question, expected) in enumerate([
+            ("你好", ["manager"]),
+            ("查我的订单", ["manager", "order", "order", "manager"]),
+            ("仅限主助手：查工单 " + TICKET + " 及关联订单",
+             ["manager", "ticket", "ticket", "manager", "order", "order", "manager"]),
+            ("同时查我的订单和工单", None),
+            ("若有关联再查订单，无关联工单 " + UNLINKED, ["manager", "ticket", "ticket", "manager"]),
+            ("工单超时测试", ["manager", "order", "ticket", "order", "manager"]),
+        ]):
+            trace.clear()
+            req_id = f"manager-{time.time_ns()}"
+            raw = ask(app_port, question, req_id)
+            assert not errors, errors
+            assert "event:done" in raw and "子任务内部文字" not in raw, raw[:500]
+            assert ("主助手汇总完成" if i else "直接回答") in raw, raw[:500]
+            if question == "工单超时测试":
+                assert "工单超时" in raw and sorted(trace) == sorted(expected), trace
+            elif expected:
+                assert trace == expected, trace
+            else:
+                assert trace[0] == trace[-1] == "manager" and sorted(trace[1:-1]) == ["order"]*2+["ticket"]*2
+                assert not barrier.broken
+            count = len(trace)
+            assert "event:done" in ask(app_port, question, req_id) and count == len(trace)
+            print("PASS", question, trace, "成功重放未重复调用")
+        first = ask(app_port, "查订单详情", f"missing-{time.time_ns()}")
+        assert "请补充订单号" in first, (errors, first[:300])
+        session = re.search(r'"sessionId"\s*:\s*"([^"]+)"', first).group(1)
+        second = ask(app_port, ORDER, f"filled-{time.time_ns()}", session)
+        assert "主助手汇总完成" in second and not errors, (errors, second[:300])
+        print("PASS 同一主会话补号后重新委派")
+        forged = ask(app_port, "编造编号测试", f"fake-{time.time_ns()}")
+        assert "请补充订单号" in forged and not errors, (errors, forged[:300])
+        print("PASS 主子模型自行编造的合法订单号不能触发查询")
         logs = log.read_text()
-        assert "MCP 接入完成" in logs, "未见建连成功日志:\n" + logs[-2000:]
-        m = re.search(r"MCP 接入完成:.*tools=(\d+)", logs)
-        assert m and int(m.group(1)) > 0, "注册工具数为 0: " + logs[-2000:]
-        print("PASS 动态发现建连成功, 注册工具数=" + m.group(1))
-
-        print("\nALL MCP E2E CHECKS PASSED")
+        assert "agent=ticket_agent status=TIMEOUT" in logs, "没有子任务超时轨迹"
+        assert "agent=order_agent status=COMPLETED" in logs
+        assert "模型调用 turnId=" in logs and "工具调用 turnId=" in logs
+        print("PASS 主子模型、委派和 MCP 工具均可按 turnId 追踪")
+        print("ALL MANAGER MCP E2E CHECKS PASSED")
     finally:
         if proc.poll() is None:
             proc.terminate()

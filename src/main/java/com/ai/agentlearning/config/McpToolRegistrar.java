@@ -14,7 +14,7 @@ import org.springframework.stereotype.Component;
 /** 从已发现的 SDK 工具装配 Agent。所有名称校验先于目标写入，注册过程不再发起网络请求。 */
 @Slf4j
 @Component
-final class McpToolRegistrar {
+public final class McpToolRegistrar {
     private final McpClientRegistry registry;
     private final AtomicInteger registered;
 
@@ -23,7 +23,12 @@ final class McpToolRegistrar {
         this.registered = metrics.gauge("agent.mcp.registered.tools", new AtomicInteger());
     }
 
-    void register(Toolkit target, List<String> exclusions) {
+    /** 外层 schema 已隐藏 callerToken，授权检查须读取原始工具的保护标记。 */
+    public static boolean requiresIdentity(AgentTool tool) {
+        return tool instanceof IdentityGuardedTool wrapped && wrapped.requiresIdentity();
+    }
+
+    public void register(Toolkit target, List<String> exclusions) {
         int count = register(target, registry.all().keySet(), exclusions);
         registered.set(count);
         if (!registry.all().isEmpty()) {

@@ -1,5 +1,6 @@
 package com.ai.agentlearning.token;
 
+import com.ai.agentlearning.agent.orchestration.AgentCallBudget;
 import com.ai.agentlearning.memory.MemoryPolicy;
 import com.ai.agentlearning.memory.MemoryRecall;
 import com.ai.agentlearning.memory.MemoryRun;
@@ -161,6 +162,13 @@ public class TokenBudgetMiddleware implements MiddlewareBase {
             // 能走到这里说明历史已裁到最少、仍超限，根因是本轮提问自身过长。
             rejectedCounter.increment();
             return Flux.error(new TokenBudgetExceededException(total, properties.maxInputTokens()));
+        }
+        // 单次窗口检查通过后，再扣除本轮主、子模型共享的输入配额。计费口径为本地估算，
+        // 重试、输出和摘要请求由各自调用方控制，不能将该值当成服务商账单。
+        AgentCallBudget budget = context == null ? null : context.get(AgentCallBudget.KEY);
+        if (budget != null && !budget.reserveTokens(total)) {
+            rejectedCounter.increment();
+            return Flux.error(new IllegalStateException("本轮多智能体输入预算已用完，请拆分问题"));
         }
         // 裁剪是否实际发生决定计 trimmed 还是 passed，二者互斥。
         if (trimmed) {

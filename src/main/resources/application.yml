@@ -22,6 +22,17 @@ mybatis-plus:
     jdbc-type-for-null: 'null'
 
 agent:
+  # 主 Agent 始终使用 Manager Pattern。模型决定委派对象和执行先后，以下为 Java 强制执行的边界。
+  manager:
+    max-tasks: ${AGENT_MAX_TASKS:6}
+    max-parallel: ${AGENT_MAX_PARALLEL:2}
+    task-timeout: ${AGENT_TASK_TIMEOUT:35s}
+    turn-input-tokens: ${AGENT_TURN_INPUT_TOKENS:96000}
+    # 单服务可为空，多个 MCP 服务时必须明确选择各领域的来源。按原工具名筛选且沿用 exclude-tools。
+    order-client: ${AGENT_ORDER_CLIENT:}
+    ticket-client: ${AGENT_TICKET_CLIENT:}
+    # 主助手可直接使用的通用 MCP 工具，要求完整名称，例如 knowledge__search。默认只注册委派和记忆。
+    main-mcp-tools: ${AGENT_MAIN_MCP_TOOLS:}
   model:
     # 兼容 OpenAI Chat Completions 协议的服务地址，例如 https://api.openai.com/v1
     base-url: ${AGENT_MODEL_BASE_URL}

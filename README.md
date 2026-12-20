@@ -1,4 +1,8 @@
-# AgentScope Java 2 · 多轮对话与长短期记忆
+# AgentScope Java 2 · 多智能体协作与编排
+
+当前分支 `feature/multi-agent` 从 `feature/mcp-client-integration` 的 `580b20d` 直接演进。主助手统一管理用户会话，订单与工单两个子 Agent 各自运行 ReAct 循环。单 Agent 版本保留在原 MCP 分支，本分支无模式开关。
+
+**团队走读**　[Manager Pattern 调用链、配置、断点与验收](docs/manager-pattern.md) · [主 Agent 入口](src/main/java/com/ai/agentlearning/agent/main/MainAgentConfiguration.java) · [子 Agent 装配](src/main/java/com/ai/agentlearning/agent/sub/DomainAgentFactory.java)
 
 MySQL 的 `turn` 表按轮保存问答，Redis 缓存近期原文。较早的成功轮次在滑出原文窗口时会进入滚动摘要，摘要和覆盖游标保存在 MySQL 会话表。Redis 过期或上轮未确认时，服务端从摘要游标之后恢复近期原文，再把摘要和本轮问题一起交给模型。
 
@@ -20,7 +24,7 @@ Java 包名为 `com.ai.agentlearning`。工程按 `controller`、`service`/`serv
 
 用浏览器打开本地 HTML。方向键翻页，按 T 看目录，按 N 看讲者备注，按 F 全屏。第 4 页讲同名工具，第 7 页切换账号，第 12 页运行双服务演示。
 
-- **启动注册**　从 `McpToolkitConfig.registerOnce` 看起。每个客户端独占一个 SDK Toolkit，模型使用 `clientId__工具原名`，MCP Server 收到原名。McpToolRegistrar 先检查整批名称再写入 Agent。
+- **启动注册**　从 `McpToolkitConfig.registerOnce` 看起。每个客户端独占一个 SDK Toolkit，模型使用 `clientId__工具原名`，MCP Server 收到原名。McpToolRegistrar 检查整批名称后建立签名工具目录。主 Agent 默认只看到委派入口和按权限开放的记忆工具，领域 MCP 分别装配到子 Agent。
 - **请求执行**　`IdentityGuardedTool` 对模型隐藏 `callerToken` 和 `traceId`。按当前来源的账号映射签名，使用服务端声明的参数传递轮次，签名只在出站边界加入。
 - **迁移**　默认关闭，单服务沿用 `AGENT_MCP_ENABLED`、`AGENT_MCP_NAME`、`AGENT_MCP_URL`、`AGENT_MCP_CALLER_SECRET` 和 `user-ids`。单服务也带前缀，需更新硬编码旧名的提示词及脚本。配置非空 `agent.mcp.clients` 后，每项单独配置 `id`、`url`、`caller-secret` 和 `user-ids`。可用 `exclude-tools` 按全名或原名筛选。
 - **启动失败**　启用 MCP 后必须全部接入。网络错误默认等待 1、2、4 秒，最多尝试四次。可调整 `AGENT_MCP_STARTUP_MAX_ATTEMPTS` 和 `AGENT_MCP_STARTUP_BACKOFF_MS`。旧版 `AGENT_MCP_RETRY_DELAY` 已移除。业务调用不自动重放。
@@ -37,7 +41,7 @@ python3 -B scripts/demo_mcp.py
 
 脚本启动两个本机进程，分别使用独立临时密钥。故意延迟 first，恢复后通过真实 Toolkit 分别调用 `first__list_orders` 和 `second__list_orders`，检查服务端原名、轮次与订单结果并关闭进程。两次查询都应通过，两个服务各记录一次自己的轮次。
 
-另有单服务问答脚本 `scripts/verify_mcp_e2e.py`，使用模拟模型和真实问答应用。该脚本会写入测试会话，需先打包、启动单个测试服务、准备独立 MySQL 和 Redis，并在运行脚本前导出与服务端一致的 `AGENT_MCP_CALLER_SECRET`。它与以上双服务演示的验证范围不同。
+另有多智能体问答脚本（需同时初始化订单和工单演示数据） `scripts/verify_mcp_e2e.py`，使用模拟模型和真实问答应用。该脚本会写入测试会话，需先打包、启动单个测试服务、准备独立 MySQL 和 Redis，并在运行脚本前导出与服务端一致的 `AGENT_MCP_CALLER_SECRET`。它与以上双服务演示的验证范围不同。
 
 ## 长期记忆
 

@@ -60,6 +60,8 @@ final class IdentityGuardedTool implements AgentTool {
                 .contextWrite(ctx -> token == null ? ctx.delete(TOKEN_KEY) : ctx.put(TOKEN_KEY, token));
     }
 
+    boolean requiresIdentity() { return guarded; }
+
     @Override public String getName() { return delegate.getName(); }
     @Override public String getDescription() { return delegate.getDescription(); }
     @Override public Map<String, Object> getOutputSchema() { return delegate.getOutputSchema(); }

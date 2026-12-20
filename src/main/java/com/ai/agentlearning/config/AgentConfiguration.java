@@ -1,17 +1,11 @@
 package com.ai.agentlearning.config;
 
-import com.ai.agentlearning.memory.MemoryTools;
-import io.agentscope.core.ReActAgent;
 import io.agentscope.core.model.GenerateOptions;
-import io.agentscope.core.state.AgentStateStore;
-import io.agentscope.core.state.ConflictPolicy;
-import io.agentscope.core.tool.Toolkit;
 import io.agentscope.extensions.model.openai.OpenAIChatModel;
-import com.ai.agentlearning.token.TokenBudgetMiddleware;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
-/** Agent 装配配置：创建模型客户端和带候选记忆工具的 ReActAgent。 */
+/** 主子 Agent 共享模型客户端。业务角色、工具和上下文分别装配。 */
 @Configuration
 public class AgentConfiguration {
 
@@ -41,41 +35,4 @@ public class AgentConfiguration {
                 .build();
     }
 
-    /**
-     * 创建 ReAct 推理引擎并接入按会话持久化的状态存储。
-     * 引擎由请求共享；每次调用通过 RuntimeContext 选择对应的对话状态。
-     *
-     * <p>本地工具在创建 Agent 前注册。构建完成后，以推理所用的 Toolkit 为准，
-     * MCP 工具统一注册到 {@code agent.getToolkit()}。
-     * 构造后再调 {@code mcp.register(...)} 完成 MCP 工具接入，复用已发现的工具，不重复联网。
-     */
-    @Bean
-    ReActAgent agent(OpenAIChatModel chatModel, AgentStateStore agentStateStore,
-            TokenBudgetMiddleware tokenBudgetMiddleware, McpToolRegistrar mcp, McpProperties settings) {
-        var toolkit = new Toolkit();
-        toolkit.registerTool(new MemoryTools());
-        var agent = ReActAgent.builder().toolkit(toolkit).maxIters(5)
-                .name("learning-agent")
-                .sysPrompt("你是一个简洁、准确的问答助手。")
-                .model(chatModel)
-                // ReActAgent 按 RuntimeContext 的 userId + sessionId 读取和保存跨轮状态。
-                // 这个agentStateStore实际对应MemoryConfiguration类中的TtlAgentStateStore对象
-                //agentStateStore 是 Spring 注入的——容器启动时把 MemoryConfiguration 造好的那个 bean 塞进来
-                .stateStore(agentStateStore)//只要 ReActAgent 配置了 AgentStateStore，每次调用都传入正确的 userId 和 sessionId，AgentScope 就会自动读取该会话的历史消息，并与本轮用户提问、系统提示词等组合成模型输入，再发送给大模型，并在调用后保存更新后的状态。应用代码不需要手动拼接历史消息。
-                // 显式指定冲突策略为 FAIL。builder 不设置时默认取 OVERWRITE：CAS 冲突后仍会读回最新版本
-                // 无条件写回，只打一条 warn 日志——这正是「状态互相覆盖」的静默数据损坏。
-                // FAIL 让冲突以 ConcurrentSessionModificationException 形式暴露出来，由
-                // ApiExceptionHandler 转成 HTTP 409，交给调用方决定是否重试。
-                // 选用 FAIL 而非 APPEND_MERGE：合并策略一旦有 bug，产生的脏上下文会污染
-                // 后续所有轮次且难以排查；快速失败比静默合并更符合工业级做法。
-                .conflictPolicy(ConflictPolicy.FAIL)
-                // 挂载输入 token 预算准入：AgentScope 在调用模型前组装好完整输入后回调 onReasoning，
-                // 中间件在其中精确计数，超限则 fail-closed 拒绝调用（见 TokenBudgetMiddleware）。
-                // 这是短期记忆"按消息数裁剪"之外、覆盖 system/本轮问题/工具定义的最后一道防线。
-                .middleware(tokenBudgetMiddleware)
-                .build();
-        // ReActAgent 构造时会持有 Toolkit；在发布 Bean 前一次性合并工具，保留 memory_save。
-        mcp.register(agent.getToolkit(), settings.excludeTools());
-        return agent;
-    }
 }

@@ -1,5 +1,7 @@
 package com.ai.agentlearning.agent;
 
+import com.ai.agentlearning.agent.orchestration.AgentCallBudget;
+import com.ai.agentlearning.agent.orchestration.ManagerProperties;
 import com.ai.agentlearning.memory.MemoryRecall;
 import com.ai.agentlearning.memory.MemoryRun;
 import com.ai.agentlearning.concurrency.SessionLock;
@@ -38,6 +40,7 @@ public class AgentRuntime {
     private ReActAgent agent;
 
     @Resource private MemoryRecall memoryRecall;
+    @Resource private ManagerProperties manager;
 
     /** 持久化 AgentState 的 Redis 存储。 */
     @Resource
@@ -117,6 +120,8 @@ public class AgentRuntime {
         }
         memoryRecall.prepare(run);
         context.put(MemoryRun.KEY, run);
+        // 每轮创建一次。两个并行委派共享配额，用户下一轮提问重新计数。
+        context.put(AgentCallBudget.KEY, manager.newBudget());
         // 由平台的真实轮次关联 MCP 日志，不接受模型传入的追踪标识。
         if (run.turn != null) context.put("turnId", run.turn);
         return agent.streamEvents(question, context);
