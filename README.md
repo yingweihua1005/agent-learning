@@ -1,6 +1,6 @@
 # AgentScope Java 2 · 多智能体协作与编排
 
-当前分支 `feature/multi-agent` 从 `feature/mcp-client-integration` 的 `580b20d` 直接演进。主助手统一管理用户会话，订单与工单两个子 Agent 各自运行 ReAct 循环。单 Agent 版本保留在原 MCP 分支，本分支无模式开关。
+当前分支 `feature/rag-integration` 从 `feature/multi-agent` 的 `a24fc6e` 接入两层 RAG 检索。主助手统一管理用户会话，订单与工单两个子 Agent 各自运行 ReAct 循环。单 Agent 版本保留在 `feature/mcp-client-integration`。
 
 **团队走读**　[Manager Pattern 调用链、配置、断点与验收](docs/manager-pattern.md) · [主 Agent 入口](src/main/java/com/ai/agentlearning/agent/main/MainAgentConfiguration.java) · [子 Agent 装配](src/main/java/com/ai/agentlearning/agent/sub/DomainAgentFactory.java)
 
@@ -17,6 +17,60 @@ MySQL 的 `turn` 表按轮保存问答，Redis 缓存近期原文。较早的成
 - 首次提问时后端生成 `sessionId`，后续轮次复用
 
 Java 包名为 `com.ai.agentlearning`。工程按 `controller`、`service`/`service.impl`、`repository`、`mapper`、`entity`、`dto` 分层；AgentScope 运行封装放在 `agent`，Spring 和 MyBatis-Plus 装配放在 `config`。
+
+## RAG 知识搜索
+
+知识检索默认关闭。启用后，Java 先按问题决定是否召回，主助手在 ReAct 循环中还可以通过 `knowledge_search` 补查。两层共用一个 HTTP 服务和本轮的 [KnowledgeRun](src/main/java/com/ai/agentlearning/knowledge/KnowledgeRun.java)，无需配置 MCP。配置项见 [application.yml](src/main/resources/application.yml)。
+
+### 与本机 knowledge-base-service 联调
+
+确认独立知识平台已在 `127.0.0.1:8083` 运行。执行 [本机联调脚本](scripts/knowledge_local.py) 时，两层检索会自动开启。脚本优先读取环境变量 `KB_CS_KEY`、`KB_CS_SECRET`。两者都未设置时，使用同级 `../customer-service-agent/src/main/resources/application.yml` 中对应的开发默认值。脚本只向子进程传递凭据，未将密钥写进本项目。
+
+```bash
+# 只读检索两篇已有知识，无需模型、问答库或 Redis
+python3 scripts/knowledge_local.py verify
+
+# 启动问答服务前准备好应用的 MySQL、Redis 和模型配置
+set -a
+source .env
+set +a
+mvn package
+python3 scripts/knowledge_local.py run
+```
+
+[KnowledgeBaseServiceIT](src/test/java/com/ai/agentlearning/knowledge/KnowledgeBaseServiceIT.java) 会检查「平台退款到账时间是多久？」预检索命中 `kb-ord-refund-002`，以及「二次上门收费吗？」工具补查命中 `kb-log-stock-002`。这两篇文档需在对应租户下可见。普通 `mvn test` 不访问真实平台。
+
+单独部署时通过环境注入上述凭据并设置 `AGENT_KNOWLEDGE_ENABLED=true`。用 `CS_KB_REMOTE_URL` 指定平台根地址（默认 `http://127.0.0.1:8083`），或用 `RAG_SEARCH_URL` 指定完整路径。当前采用单个已注册的服务身份，`KB_CS_TENANT_ID` 默认 `vendor-a`。部署到其他租户时应更换匹配的客户端及租户配置。留空 `RAG_KNOWLEDGE_BASE` 时省略 `kb` 参数，由知识平台按注册的客户和文档权限过滤。
+
+### 检索时机
+
+| 用户问题 | 前置策略 | 主助手后续行为 |
+|---|---|---|
+| 平台退款多久到账？ | REQUIRED | 使用预检索资料。明确的纯政策咨询未命中或服务异常时直接答复无法确认 |
+| 订单 A100 还能退款吗？ | REQUIRED | 先取规则，再委派查订单，按实际状态补查细则。知识不可用时仍可查单 |
+| 我的退款到账了吗？ | AUTO | 无前置请求，主助手按可用业务工具判断能否查询 |
+| 先查订单 A100，如果已签收再查退款政策 | AUTO | 由主助手先验证条件，再决定是否调用知识工具 |
+| 谢谢 | SKIP | 不预检索，隐藏知识工具 |
+
+[KnowledgePolicy](src/main/java/com/ai/agentlearning/knowledge/KnowledgePolicy.java) 使用中文规则。未匹配时默认 REQUIRED，设 `AGENT_KNOWLEDGE_DEFAULT_MODE=AUTO` 可改为由模型判断。用 `AGENT_KNOWLEDGE_REQUIRED_TERMS=上门费,空跑费` 扩展强制检索词。将 `AGENT_KNOWLEDGE_POLICY_ENABLED=false` 可单独测试工具层，将 `AGENT_KNOWLEDGE_TOOL_ENABLED=false` 可单独测试前置层。
+
+### HTTP 协议
+
+[HttpRagSearchClient](src/main/java/com/ai/agentlearning/knowledge/HttpRagSearchClient.java) 对齐客服工程的 `RemoteKnowledgeClient`，使用 `GET /api/v1/knowledge/search`，携带 `X-Client-Key`、`X-Client-Secret`、`X-Tenant-Id` 和本轮 `X-Trace-Id`。模型只能提供 `query`。检索副本会移除常见订单和工单编号，仍可能包含其他个人信息，需限制请求地址及访问日志的可见范围。
+
+默认传入 `q`、`topK=3`、`candidates=10`、`hybrid=true`、`rerankTopK=3`、`rerankerEnabled=true`、`minScore=0.08`、`relativeScoreRatio=0` 和 `coarseMinScore=3`。平台分别处理 BM25 和重排分数。仅在 `code=0`、`answerable=true` 且 `decision=ANSWER_FROM_EVIDENCE` 时使用 `data.hits`。简化的返回示例如下。
+
+```json
+{"code":0,"data":{"answerable":true,"decision":"ANSWER_FROM_EVIDENCE","hits":[{"id":"kb-ord-refund-002","title":"退款多久到账","section":"","excerpt":"退款审核通过后按原路退回……","score":0.99,"category":"订单交易"}]}}
+```
+
+- 通过日志的 `bm25Hits`、`knnHits`、`rerankKept` 和 `cacheHit` 判断实际召回路径。即使请求了混合检索，向量服务不可用时也可能只有关键词命中。缓存命中时跟踪字段可能来自缓存生成时的检索。
+- 丢弃缺少文档编号、正文或有效分数的条目，只保留能完整放入本轮 2,000 token 预算的片段。
+- 两层共享每轮 3 次查询，每次超时 8 秒。规范化后相同的查询复用在途或已完成的结果。下一轮重新计数。通过 `agent.knowledge.policy` 和 `agent.knowledge.search` 指标观察策略、来源和检索状态。
+- 检索原文由 [TokenBudgetMiddleware](src/main/java/com/ai/agentlearning/token/TokenBudgetMiddleware.java) 注入当次主模型输入。工具消息只返回状态。子助手不继承知识上下文。直接降级的答复仍提交 MySQL，下一轮重建会话缓存。
+- 本期不审核模型输出。前置规则漏判且模型没有补查时，仍可能产生缺少依据的回答。
+
+运行 `mvn test` 可验证两层协作。知识服务协议测试临时监听本机回环地址。混合场景测试使用真实 AgentScope 和模拟模型、订单接口及知识接口，无需外部服务。
 
 ## MCP 工具接入与团队分享
 

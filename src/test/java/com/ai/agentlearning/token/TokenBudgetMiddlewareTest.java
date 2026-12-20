@@ -11,6 +11,7 @@ import static org.mockito.Mockito.when;
 
 import com.ai.agentlearning.config.TokenBudgetProperties;
 import com.ai.agentlearning.exception.TokenBudgetExceededException;
+import com.ai.agentlearning.memory.MemoryRun;
 import io.agentscope.core.ReActAgent;
 import io.agentscope.core.agent.Agent;
 import io.agentscope.core.agent.RuntimeContext;
@@ -31,6 +32,7 @@ import java.util.function.Function;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import reactor.core.publisher.Flux;
 import reactor.test.StepVerifier;
 
@@ -169,17 +171,15 @@ class TokenBudgetMiddlewareTest {
     /** 记忆不可用时只移除 memory_save，保留 MCP 等其它工具（避免降级时误清全部工具）。 */
     @Test
     @DisplayName("记忆不可用仅移除写记忆工具")
-    void memoryUnavailableKeepsOtherTools() throws Exception {
+    void memoryUnavailableKeepsOtherTools() {
         var saveTool = ToolSchema.builder().name("memory_save").description("save").build();
         var mcpTool = ToolSchema.builder().name("first__get_order").description("order").build();
         var input = new ReasoningInput(List.of(), List.of(saveTool, mcpTool), null);
-        var method = TokenBudgetMiddleware.class.getDeclaredMethod("withoutMemorySave", ReasoningInput.class);
-        method.setAccessible(true);
-
-        @SuppressWarnings("unchecked")
-        ReasoningInput result = (ReasoningInput) method.invoke(middleware, input);
-
-        assertEquals(List.of("first__get_order"), result.tools().stream().map(ToolSchema::getName).toList());
+        var context = RuntimeContext.builder().put(MemoryRun.KEY, new MemoryRun("u","q","turn",1)).build();
+        StepVerifier.create(middleware.onReasoning(mock(Agent.class), context, input, next)).verifyComplete();
+        var actual = ArgumentCaptor.forClass(ReasoningInput.class);
+        verify(next).apply(actual.capture());
+        assertEquals(List.of("first__get_order"), actual.getValue().tools().stream().map(ToolSchema::getName).toList());
         assertEquals(2, input.tools().size());
     }
 

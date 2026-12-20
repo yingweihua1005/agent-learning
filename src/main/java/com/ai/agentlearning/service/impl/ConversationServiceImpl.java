@@ -1,6 +1,7 @@
 package com.ai.agentlearning.service.impl;
 
 import com.ai.agentlearning.memory.MemoryRun;
+import com.ai.agentlearning.knowledge.KnowledgeFallback;
 import com.ai.agentlearning.agent.AgentContextMessage;
 import com.ai.agentlearning.agent.AgentRuntime;
 import com.ai.agentlearning.agent.ConversationSummary;
@@ -310,7 +311,7 @@ public class ConversationServiceImpl implements ConversationService {
             return;
         }
         if (event instanceof AgentResultEvent result) {
-            // 走到这里说明 AgentScope 已经完成 saveStateToSession，Redis 里是最新上下文。
+            // 正常结果已由 AgentScope 保存状态。前置检索直接降级的情况由 commitAnswer 单独处理。
             String answer = commitAnswer(run, execution, result, lock);
             committed.set(true);
             sink.next(doneChunk(execution.sessionId(), answer));
@@ -346,6 +347,8 @@ public class ConversationServiceImpl implements ConversationService {
         // 提交失败必须上抛：此时轮次状态不确定，不能对客户端宣称成功。
         String userId = run.user;
         turnTransactionService.completeTurn(userId, execution, answer, lock, run);
+        // 没有经过 AgentScope 的直接答复只落 MySQL。保留待提交标记，下轮从完整历史重建 Redis。
+        if (event instanceof KnowledgeFallback) return answer;
         try {
             if (lock.isOwner()) {
                 agentRuntime.compactHistory(userId, sessionId, lock);

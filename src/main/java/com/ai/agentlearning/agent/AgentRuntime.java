@@ -2,6 +2,8 @@ package com.ai.agentlearning.agent;
 
 import com.ai.agentlearning.agent.orchestration.AgentCallBudget;
 import com.ai.agentlearning.agent.orchestration.ManagerProperties;
+import com.ai.agentlearning.knowledge.KnowledgeFallback;
+import com.ai.agentlearning.knowledge.KnowledgeRecall;
 import com.ai.agentlearning.memory.MemoryRecall;
 import com.ai.agentlearning.memory.MemoryRun;
 import com.ai.agentlearning.concurrency.SessionLock;
@@ -40,6 +42,7 @@ public class AgentRuntime {
     private ReActAgent agent;
 
     @Resource private MemoryRecall memoryRecall;
+    @Resource private KnowledgeRecall knowledgeRecall;
     @Resource private ManagerProperties manager;
 
     /** 持久化 AgentState 的 Redis 存储。 */
@@ -124,7 +127,11 @@ public class AgentRuntime {
         context.put(AgentCallBudget.KEY, manager.newBudget());
         // 由平台的真实轮次关联 MCP 日志，不接受模型传入的追踪标识。
         if (run.turn != null) context.put("turnId", run.turn);
-        return agent.streamEvents(question, context);
+        // 两层仅在本轮主上下文共享知识。前置命中后再启动 ReAct，混合任务即使知识不可用也继续查询。
+        return knowledgeRecall.prepare(context, question).flatMapMany(knowledge -> {
+            if (knowledge.shouldFallback()) return Flux.just(new KnowledgeFallback(knowledge.prefetch()));
+            return agent.streamEvents(question, context);
+        });
     }
 
     /**

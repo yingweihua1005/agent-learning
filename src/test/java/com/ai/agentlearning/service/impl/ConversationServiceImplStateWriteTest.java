@@ -5,6 +5,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.after;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.timeout;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -18,6 +19,8 @@ import com.ai.agentlearning.config.ConcurrencyProperties;
 import com.ai.agentlearning.config.MemoryProperties;
 import com.ai.agentlearning.dto.QuestionRequest;
 import com.ai.agentlearning.exception.TokenBudgetExceededException;
+import com.ai.agentlearning.knowledge.KnowledgeFallback;
+import com.ai.agentlearning.knowledge.KnowledgeResult;
 import com.ai.agentlearning.repository.ConversationSessionRepository;
 import com.ai.agentlearning.repository.TurnRepository;
 import com.ai.agentlearning.service.TurnTransactionService;
@@ -118,6 +121,20 @@ class ConversationServiceImplStateWriteTest {
     /** 构造一条本次测试使用的提问请求。 */
     private QuestionRequest request() {
         return new QuestionRequest(SESSION, "什么是分布式锁", REQUEST_ID);
+    }
+
+    @Test void policyFallbackCommitsExactlyOnceAndLeavesRedisForRebuild() {
+        var fallback = new KnowledgeFallback(KnowledgeResult.EMPTY);
+        when(runtime.streamEvents(anyString(), anyString(), anyString(), any(), any())).thenReturn(Flux.just(fallback));
+        StepVerifier.create(service.askStream("agent-learning-user", request()))
+                .expectNextMatches(c -> c.event().equals("start"))
+                .expectNextMatches(c -> c.event().equals("done")
+                        && fallback.getResult().getTextContent().equals(c.data().get("answer")))
+                .verifyComplete();
+        verify(transactionService).completeTurn(eq("agent-learning-user"), eq(new TurnExecution(SESSION, "t", 2)),
+                eq(fallback.getResult().getTextContent()), eq(lock), any());
+        verify(lock, timeout(2000)).release();
+        verify(lock, never()).finishStateWrite(anyString());
     }
 
     /**

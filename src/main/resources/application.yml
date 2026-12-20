@@ -31,6 +31,36 @@ agent:
     # 主助手可直接使用的通用 MCP 工具，要求完整名称，例如 knowledge__search。默认只注册委派和记忆。
     main-mcp-tools: ${AGENT_MAIN_MCP_TOOLS:}
 
+  # 与 customer-service-agent 共用 knowledge-base-service 的只读检索契约。凭据仅由部署环境提供。
+  knowledge:
+    enabled: ${AGENT_KNOWLEDGE_ENABLED:false}
+    url: ${RAG_SEARCH_URL:${CS_KB_REMOTE_URL:http://127.0.0.1:8083}/api/v1/knowledge/search}
+    client-key: ${KB_CS_KEY:}
+    client-secret: ${KB_CS_SECRET:}
+    tenant-id: ${KB_CS_TENANT_ID:vendor-a}
+    # 空值省略 kb，查询范围由平台按客户注册信息和文档权限裁定。
+    knowledge-base: ${RAG_KNOWLEDGE_BASE:}
+    policy:
+      enabled: ${AGENT_KNOWLEDGE_POLICY_ENABLED:true}
+      # 未匹配明确规则时的处理方式。AUTO 仅交给主助手，REQUIRED 优先召回。
+      default-mode: ${AGENT_KNOWLEDGE_DEFAULT_MODE:REQUIRED}
+      # 自定义强制检索词，英文逗号分隔，例如 上门费,空跑费
+      required-terms: ${AGENT_KNOWLEDGE_REQUIRED_TERMS:}
+    tool:
+      enabled: ${AGENT_KNOWLEDGE_TOOL_ENABLED:true}
+    top-k: ${RAG_TOP_K:${CS_KNOWLEDGE_TOP_K:3}}
+    candidates: ${CS_KNOWLEDGE_CANDIDATES:10}
+    hybrid: ${CS_EMBEDDING_ENABLED:true}
+    reranker-enabled: ${CS_KNOWLEDGE_RERANKER_ENABLED:true}
+    rerank-top-k: ${CS_KNOWLEDGE_RERANK_TOP_K:0}
+    # 语义分和 BM25 原始分分别传给平台，不混用两者的门槛。
+    min-score: ${RAG_MIN_SCORE:${CS_KNOWLEDGE_SEMANTIC_MIN_SCORE:0.08}}
+    coarse-min-score: ${CS_KNOWLEDGE_MIN_SCORE:3.0}
+    relative-score-ratio: ${CS_KNOWLEDGE_REL_RATIO:0}
+    timeout: ${RAG_TIMEOUT:8s}
+    max-searches-per-turn: ${RAG_MAX_SEARCHES_PER_TURN:3}
+    max-context-tokens: ${RAG_MAX_CONTEXT_TOKENS:2000}
+
   # 子 Agent 各自选择服务，只填写 agent.mcp.clients 中的 id。地址、凭据和用户映射仍由 MCP 客户端维护。
   # 单服务可留空。多服务时分别指定，如 order-server、ticket-server。共用一个服务时可见的查询工具也相同。
   sub-agents:

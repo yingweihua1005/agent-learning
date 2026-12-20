@@ -1,6 +1,9 @@
 package com.ai.agentlearning.token;
 
 import com.ai.agentlearning.agent.orchestration.AgentCallBudget;
+import com.ai.agentlearning.knowledge.KnowledgeMode;
+import com.ai.agentlearning.knowledge.KnowledgeRun;
+import com.ai.agentlearning.knowledge.KnowledgeTools;
 import com.ai.agentlearning.memory.MemoryPolicy;
 import com.ai.agentlearning.memory.MemoryRecall;
 import com.ai.agentlearning.memory.MemoryRun;
@@ -110,7 +113,14 @@ public class TokenBudgetMiddleware implements MiddlewareBase {
     private Flux<AgentEvent> prepare(RuntimeContext context, ReasoningInput input,
             Function<ReasoningInput, Flux<AgentEvent>> next, MemoryRun run, boolean enabled) {
         String summary = context == null ? null : context.get(CONVERSATION_SUMMARY);
-        if (run != null && !enabled) input = withoutMemorySave(input);
+        if (run != null && !enabled) input = withoutTool(input, MemoryTools.SAVE_TOOL_NAME);
+        KnowledgeRun knowledge = context == null ? null : context.get(KnowledgeRun.class);
+        if (knowledge != null && knowledge.mode() == KnowledgeMode.SKIP) {
+            input = withoutTool(input, KnowledgeTools.NAME);
+        }
+        String evidence = knowledge == null ? "" : knowledge.contextText();
+        Msg knowledgeMessage = evidence.isBlank() ? null :
+                Msg.builder().role(MsgRole.ASSISTANT).textContent(evidence).build();
         List<Msg> messages = input.messages();
         int historyStart = systemPrefixSize(messages);
         int questionIndex = messages.size() - 1;
@@ -120,10 +130,16 @@ public class TokenBudgetMiddleware implements MiddlewareBase {
         }
         // 只有严格 USER/ASSISTANT 交替的纯文本问答才安全裁剪，其他结构原样送准入。
         if (isPlainConversation(messages, historyStart, questionIndex)) {
-            messages = fitHistory(messages, historyStart, questionIndex, input, summary);
+            messages = fitHistory(messages, historyStart, questionIndex, input, summary, knowledgeMessage);
         }
         boolean trimmed = messages != input.messages();
         boolean changed = trimmed;
+        // 仅修改本次 ReasoningInput，不将检索片段写进历史，也不打断工具调用与工具结果的配对。
+        if (knowledgeMessage != null) {
+            messages = new ArrayList<>(messages);
+            messages.add(historyStart, knowledgeMessage);
+            changed = true;
+        }
         if (enabled) {
             var prepared = new ArrayList<>(messages);
             var guide = Msg.builder().role(MsgRole.SYSTEM).textContent(
@@ -145,7 +161,7 @@ public class TokenBudgetMiddleware implements MiddlewareBase {
                 messages=prepared;
                 changed=true;
             } else {
-                input = withoutMemorySave(input);
+                input = withoutTool(input, MemoryTools.SAVE_TOOL_NAME);
             }
         }
 
@@ -179,20 +195,11 @@ public class TokenBudgetMiddleware implements MiddlewareBase {
         return changed ? next.apply(new ReasoningInput(messages,input.tools(),input.options())) : next.apply(input);
     }
 
-    /**
-     * 记忆不可用时只移除写记忆工具，其余工具（含 MCP 工具）仍参与预算计算和模型推理。
-     *
-     * <p>旧实现用 {@code List.of()} 清空全部工具：一旦长期记忆不可用，会把刚注册的 MCP 工具
-     * 一并清掉，导致外部工具在降级路径上静默消失。这里按工具名精确移除 memory_save，
-     * 保证记忆降级不影响其它能力。
-     *
-     * @param input 原始推理输入
-     * @return 移除 memory_save 后的输入；工具列表为空时原样返回
-     */
-    private ReasoningInput withoutMemorySave(ReasoningInput input) {
+    /** 只从本次模型请求移除指定工具，不改变单例 Toolkit 或其他工具的可见范围。 */
+    private ReasoningInput withoutTool(ReasoningInput input, String name) {
         if (input.tools() == null || input.tools().isEmpty()) return input;
         var tools = input.tools().stream()
-                .filter(tool -> !MemoryTools.SAVE_TOOL_NAME.equals(tool.getName()))
+                .filter(tool -> !name.equals(tool.getName()))
                 .toList();
         return new ReasoningInput(input.messages(), tools, input.options());
     }
@@ -255,7 +262,7 @@ public class TokenBudgetMiddleware implements MiddlewareBase {
      * @return 裁剪后的消息列表（可能就是原列表）
      */
     private List<Msg> fitHistory(List<Msg> messages, int historyStart, int questionIndex,
-            ReasoningInput input, String summaryText) {
+            ReasoningInput input, String summaryText, Msg knowledgeMessage) {
         Msg summary = summaryText == null || summaryText.isBlank() ? null
                 : Msg.builder().role(MsgRole.ASSISTANT)
                         .textContent("较早对话的摘要，仅用于理解历史背景：\n" + summaryText).build();
@@ -263,6 +270,7 @@ public class TokenBudgetMiddleware implements MiddlewareBase {
         int keepFrom = historyStart;
         if (properties.enabled()) {
             List<Msg> required = new ArrayList<>(system);
+            if (knowledgeMessage != null) required.add(knowledgeMessage);
             required.addAll(messages.subList(questionIndex,messages.size()));
             int remaining = Math.min(properties.maxHistoryTokens(), properties.maxInputTokens()
                     - tokenCounter.countMessages(required) - tokenCounter.countTools(input.tools()));
