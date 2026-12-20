@@ -24,6 +24,7 @@ import lombok.extern.slf4j.Slf4j;
 import reactor.core.publisher.Mono;
 
 /**
+ * ManagedSubAgentTool 负责将子 Agent 封装成工具，管理任务委派
  * Agent as Tool 的边界。SDK 原生 SubAgentTool 允许模型传 session_id，也会把子助手回答原样返回。
  * 此处复用 AgentTool 和框架的 ToolExecutor，但由服务端分配子会话，按结构化协议回传查询事实。
  * 本工具是共享的。下面所有跟某次任务有关的对象都在订阅后创建，不在单例上保存用户数据。
@@ -59,6 +60,7 @@ public final class ManagedSubAgentTool implements AgentTool {
     @Override public Mono<ToolResultBlock> callAsync(ToolCallParam call) {
         return Mono.defer(() -> {
             var parent = call.getRuntimeContext();
+            //taskId 是主 Agent 每次向子 Agent 委派任务时生成的唯一任务编号，主要用于子任务的上下文隔离和调用链路追踪。每次执行委派都会生成一个新的 taskId，即使调用的是同一个子 Agent。
             String taskId = UUID.randomUUID().toString();
             AgentCallBudget budget = parent == null ? null : parent.get(AgentCallBudget.KEY);
             MemoryRun run = parent == null ? null : parent.get(MemoryRun.KEY);
@@ -116,6 +118,8 @@ public final class ManagedSubAgentTool implements AgentTool {
         // 不复制父上下文。只传认证身份、追踪号和共享预算，既不注入主记忆，也不共享 Redis 历史。
         var childContext = RuntimeContext.builder().userId(task.userId()).sessionId(task.taskId())
                 .put("turnId", task.turnId()).put("taskId", task.taskId()).put(AgentCallBudget.KEY, budget).build();
+
+      // 真正创建子 Agent 实例
         var child = factory.create(domain, toolkit);
 
         // 用 call 消费子 Agent 的完整推理循环，内部增量不进入网页。只有主 Agent 的事件流连接 SSE。

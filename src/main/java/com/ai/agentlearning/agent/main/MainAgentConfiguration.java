@@ -51,6 +51,13 @@ public class MainAgentConfiguration {
             main.registerAgentTool(tool);
         }
         // Spring 注入所有已经装配好的委派入口。主模型根据入口描述选择助手，无需了解其内部实现。
+        /**
+         * 将子 Agent 以工具（Tool）的形式注册到主 Agent 中，这种设计模式叫做 Agent as Tool（智能体即工具）。
+         *相当于
+         * for (ManagedSubAgentTool subAgent : subAgents) {
+         *     main.registerAgentTool(subAgent);
+         * }
+         */
         subAgents.forEach(main::registerAgentTool);
         // 只在主助手接入会话存储。保持原有 CAS 冲突保护，避免多实例并发静默覆盖对话。
         return ReActAgent.builder().name("learning-agent").sysPrompt(PROMPT).model(model)

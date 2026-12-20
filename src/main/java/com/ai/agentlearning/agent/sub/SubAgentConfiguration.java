@@ -16,7 +16,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
 /**
- * 子助手的装配入口。每个 Bean 代表一个可供主助手委派的领域能力。
+ * 子助手的装配入口。每个 Bean 代表一个可供主助手委派的领域能力。	装配子 Agent 及其工具
  * 启动时只选定工具范围。每次委派仍由 DomainAgentFactory 创建独立会话和运行实例。
  */
 @Configuration(proxyBeanMethods = false)

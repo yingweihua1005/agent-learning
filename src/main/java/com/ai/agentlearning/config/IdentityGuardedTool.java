@@ -9,8 +9,12 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import reactor.core.publisher.Mono;
+/**
+ * 负责包装 MCP 工具，管理用户身份、授权和签名
+ * 一个 SDK 工具对应一个不可变来源。schema 在注册时处理，身份与轮次在调用时读取。
+ *ManagedSubAgentTool 负责将子 Agent 封装成工具，管理任务委派
+ */
 
-/** 一个 SDK 工具对应一个不可变来源。schema 在注册时处理，身份与轮次在调用时读取。 */
 final class IdentityGuardedTool implements AgentTool {
     static final Object TOKEN_KEY = new Object();
     private static final Set<String> MANAGED = Set.of("callerToken", "traceId");
