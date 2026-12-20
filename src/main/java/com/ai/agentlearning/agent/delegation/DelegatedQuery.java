@@ -6,6 +6,8 @@ import com.ai.agentlearning.agent.sub.Domain;
 import io.agentscope.core.message.ToolResultBlock;
 import io.agentscope.core.tool.AgentTool;
 import io.agentscope.core.tool.ToolCallParam;
+import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicReference;
@@ -20,16 +22,14 @@ import reactor.core.publisher.Mono;
 final class DelegatedQuery implements AgentTool {
     private final AgentTool signed;
     private final Domain domain;
-    private final boolean detail;
     private final QueryEvidence evidence;
     private final AtomicReference<DomainResult> result;
 
-    DelegatedQuery(AgentTool signed, Domain domain, boolean detail, QueryEvidence evidence,
+    DelegatedQuery(AgentTool signed, Domain domain, QueryEvidence evidence,
                    AtomicReference<DomainResult> result) {
         this.evidence = evidence;
         this.signed = signed;
         this.domain = domain;
-        this.detail = detail;
         this.result = result;
     }
 
@@ -43,20 +43,34 @@ final class DelegatedQuery implements AgentTool {
             // 一个委派代表一个查询目标。多个独立目标由 Manager 分开委派，避免后一个结果覆盖前一个。
             // 子 Toolkit 显式串行，先完成的有效操作只读一次，即使模型重复请求也不会重放 MCP。
             if (result.get() != null) return Mono.just(ToolResultBlock.error("该任务已有结果，请结束本次查询"));
-            Object value = param.getInput().get(domain.argument());
-            if (detail && (!(value instanceof String id) || id.isBlank() || id.length() > 80)) {
-                return Mono.just(ToolResultBlock.error("缺少有效编号，请追问"));
+            // 透传已声明的业务入参，避免把分页、筛选等参数丢掉。身份和追踪字段由签名层管理，
+            // 不在模型可见 Schema 里。未知字段直接拒绝，不能静默忽略筛选条件后扩大查询范围。
+            Map<String, Object> args = param.getInput() == null ? Map.of() : param.getInput();
+            var schema = signed.getParameters();
+            var fields = schema.get("properties") instanceof Map<?, ?> properties ? properties : Map.of();
+            if (!fields.keySet().containsAll(args.keySet())
+                    || (schema.get("required") instanceof List<?> required
+                    && required.stream().anyMatch(key -> args.get(key) == null))) {
+                return Mono.just(ToolResultBlock.error("请按工具参数定义补充或修正查询条件"));
             }
-            String expected = detail ? (String) value : null;
-            if (detail && !evidence.allows(domain.idField(), expected)) {
-                result.set(DomainResult.error(NEED_INPUT, "UNVERIFIED_ID"));
-                return Mono.just(ToolResultBlock.text("NEED_INPUT"));
+
+            // 当前订单、工单详情都接收业务编号。逐项核对非枚举文本的来源，不依赖工具名或参数名。
+            // Schema 中明确列出的枚举值可由模型选择。分页等非文本条件保留原始类型。
+            var verified = new HashSet<String>();
+            for (var entry : args.entrySet()) {
+                if (!(entry.getValue() instanceof String text)) continue;
+                if (fields.get(entry.getKey()) instanceof Map<?, ?> field
+                        && field.get("enum") instanceof List<?> options && options.contains(text)) continue;
+                if (text.isBlank() || text.length() > 80 || !evidence.allows(domain.idField(), text)) {
+                    result.set(DomainResult.error(NEED_INPUT, "UNVERIFIED_ID"));
+                    return Mono.just(ToolResultBlock.text("NEED_INPUT"));
+                }
+                verified.add(text);
             }
             var context = param.getRuntimeContext();
             log.info("工具调用 turnId={} taskId={} tool={}", context.get("turnId"), context.get("taskId"), getName());
-            Map<String, Object> args = detail ? Map.of(domain.argument(), expected) : Map.of();
             return signed.callAsync(ToolCallParam.builder(param).input(args).build())
-                    .map(block -> DomainResult.read(domain, expected, block))
+                    .map(block -> DomainResult.read(domain, verified, block))
                     .switchIfEmpty(Mono.just(DomainResult.error(UNAVAILABLE, "MCP_EMPTY")))
                     .onErrorReturn(TimeoutException.class, DomainResult.error(TIMEOUT, "MCP_TIMEOUT"))
                     .onErrorReturn(DomainResult.error(UNAVAILABLE, "MCP_UNAVAILABLE"))

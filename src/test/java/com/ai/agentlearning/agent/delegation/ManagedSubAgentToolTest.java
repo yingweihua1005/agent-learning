@@ -17,6 +17,7 @@ import io.agentscope.core.tool.ToolCallParam;
 import io.agentscope.core.tool.Toolkit;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.time.Duration;
+import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -27,7 +28,7 @@ class ManagedSubAgentToolTest {
     private final AgentCallBudget budget = new AgentCallBudget(3, 1, 1000);
     private final DomainAgentFactory factory = mock(DomainAgentFactory.class);
 
-    private ManagedSubAgentTool tool(Map<String, AgentTool> tools) {
+    private ManagedSubAgentTool tool(List<AgentTool> tools) {
         return new ManagedSubAgentTool(OrderAgent.DOMAIN, tools, factory, Duration.ofSeconds(10),
                 new SimpleMeterRegistry());
     }
@@ -46,7 +47,7 @@ class ManagedSubAgentToolTest {
         when(child.call(eq("查列表"), any(RuntimeContext.class))).thenReturn(Mono.never());
         var query = mock(AgentTool.class);
         when(query.getName()).thenReturn("client__list_orders");
-        var target = tool(Map.of("list_orders", query));
+        var target = tool(List.of(query));
         StepVerifier.create(target.callAsync(request(Map.of("message","查列表"))))
                 .then(() -> assertEquals("PARALLEL_LIMIT", budget.acquire("ticket_agent", "另一个请求")))
                 .thenCancel().verify(Duration.ofSeconds(2));
@@ -61,7 +62,7 @@ class ManagedSubAgentToolTest {
     }
 
     @Test void rejectsIdentityInjectionAndHandlesMissingMcpWithoutChildInference() {
-        var target = tool(Map.of());
+        var target = tool(List.of());
         assertTrue(text(target.callAsync(request(Map.of("message","查列表", "userId","other"))))
                 .contains("INVALID_ARGUMENTS"));
         assertTrue(text(target.callAsync(request(Map.of("message","查列表")))).contains("UNAVAILABLE"));

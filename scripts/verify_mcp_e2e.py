@@ -150,8 +150,11 @@ class MockModel(BaseHTTPRequestHandler):
             assert o["status"] == "COMPLETED" and ORDER in str(o["data"]), o
             return self.say("主助手汇总完成")
 
-        order = names == {PREFIX + "list_orders", PREFIX + "get_order"}
-        assert order or names == {PREFIX + "list_tickets", PREFIX + "get_ticket"}, names
+        # 这个用例的两个子助手共用同一台测试服务器，工具目录相同。按实际角色提示词识别子助手。
+        assert {PREFIX + name for name in ("list_orders", "get_order", "list_tickets", "get_ticket")} <= names, names
+        system = " ".join(str(m["content"]) for m in msgs if m["role"] == "system")
+        order = "只读订单助手" in system
+        assert order != ("只读工单助手" in system), "子助手角色不明确"
         trace.append("order" if order else "ticket")
         assert "仅限主助手" not in str(msgs)
         if "缺单号" in q:

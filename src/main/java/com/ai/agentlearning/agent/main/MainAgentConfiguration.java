@@ -3,26 +3,16 @@ package com.ai.agentlearning.agent.main;
 import com.ai.agentlearning.agent.delegation.ManagedSubAgentTool;
 import com.ai.agentlearning.agent.orchestration.ManagerProperties;
 import com.ai.agentlearning.agent.orchestration.AgentTraceMiddleware;
-import com.ai.agentlearning.agent.sub.Domain;
-import com.ai.agentlearning.agent.sub.DomainAgentFactory;
-import com.ai.agentlearning.agent.sub.order.OrderAgent;
-import com.ai.agentlearning.agent.sub.ticket.TicketAgent;
-import com.ai.agentlearning.config.McpProperties;
 import com.ai.agentlearning.config.McpToolRegistrar;
 import com.ai.agentlearning.memory.MemoryTools;
 import com.ai.agentlearning.token.TokenBudgetMiddleware;
 import io.agentscope.core.ReActAgent;
 import io.agentscope.core.state.AgentStateStore;
 import io.agentscope.core.state.ConflictPolicy;
-import io.agentscope.core.tool.AgentTool;
 import io.agentscope.core.tool.Toolkit;
 import io.agentscope.core.tool.ToolkitConfig;
 import io.agentscope.extensions.model.openai.OpenAIChatModel;
-import io.micrometer.core.instrument.MeterRegistry;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
-import java.util.stream.Stream;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -48,54 +38,23 @@ public class MainAgentConfiguration {
 
     @Bean
     ReActAgent agent(OpenAIChatModel model, AgentStateStore stateStore, TokenBudgetMiddleware tokens,
-                     McpToolRegistrar registrar, McpProperties settings, ManagerProperties manager, MeterRegistry metrics,
-                     AgentTraceMiddleware trace, DomainAgentFactory factory) {
-        // 发现目录只在装配过程中使用，保留 IdentityGuardedTool 的签名包装，不整体交给任何模型。
-        var catalog = new Toolkit();
-        registrar.register(catalog, settings.excludeTools());
+                     Toolkit mcpCatalog, ManagerProperties manager, AgentTraceMiddleware trace,
+                     List<ManagedSubAgentTool> subAgents) {
         var main = new Toolkit(ToolkitConfig.builder().parallel(true).build());
         main.registerTool(new MemoryTools());
-        // 各域只声明一次。新增领域时在此绑定对应服务来源，主助手的禁止直连名单同步派生。
-        var domains = new LinkedHashMap<Domain, String>();
-        domains.put(OrderAgent.DOMAIN, manager.orderClient());
-        domains.put(TicketAgent.DOMAIN, manager.ticketClient());
+        // 主助手只负责自己可直连的通用工具。子助手所用的服务和私有查询不在这里选择。
         for (String name : manager.mainMcpTools()) {
-            boolean privateTool = domains.keySet().stream()
-                    .flatMap(domain -> Stream.of(domain.listTool(), domain.detailTool()))
-                    .anyMatch(raw -> name.endsWith("__" + raw));
-            if (catalog.getTool(name) == null || privateTool) {
+            var tool = mcpCatalog.getTool(name);
+            if (tool == null || McpToolRegistrar.requiresIdentity(tool)) {
                 throw new IllegalArgumentException("主助手只可授权已发现的通用 MCP 工具：" + name);
             }
-            main.registerAgentTool(catalog.getTool(name));
+            main.registerAgentTool(tool);
         }
-        domains.forEach((domain, source) -> {
-            var tools = select(catalog, settings, domain, source);
-            main.registerAgentTool(new ManagedSubAgentTool(domain, tools, factory, manager.taskTimeout(), metrics));
-        });
+        // Spring 注入所有已经装配好的委派入口。主模型根据入口描述选择助手，无需了解其内部实现。
+        subAgents.forEach(main::registerAgentTool);
         // 只在主助手接入会话存储。保持原有 CAS 冲突保护，避免多实例并发静默覆盖对话。
         return ReActAgent.builder().name("learning-agent").sysPrompt(PROMPT).model(model)
                 .toolkit(main).maxIters(8).stateStore(stateStore).conflictPolicy(ConflictPolicy.FAIL)
                 .middleware(tokens).middleware(trace).build();
-    }
-
-    /** 从受信任的来源选取领域工具。多个来源时不猜测默认服务，不跨来源拼装或共用签名。 */
-    static Map<String, AgentTool> select(Toolkit catalog, McpProperties settings, Domain domain, String source) {
-        if (!settings.enabled()) return Map.of();
-        List<String> ids = settings.clients().isEmpty() ? List.of(settings.name()) :
-                settings.clients().stream().map(McpProperties.Client::id).toList();
-        if ((source == null || source.isBlank()) && ids.size() == 1) source = ids.getFirst();
-        if (source == null || !ids.contains(source)) {
-            throw new IllegalArgumentException("请明确配置 " + domain.name() + " 对应的 MCP 客户端");
-        }
-        var selected = new LinkedHashMap<String, AgentTool>();
-        for (String raw : List.of(domain.listTool(), domain.detailTool())) {
-            var tool = catalog.getTool(source + "__" + raw);
-            if (tool == null) continue; // 已排除或该服务未发布。未开放的能力不能被模型直接调用。
-            if (!McpToolRegistrar.requiresIdentity(tool)) {
-                throw new IllegalStateException("领域工具缺少服务端身份校验参数：" + raw);
-            }
-            selected.put(raw, tool);
-        }
-        return selected;
     }
 }

@@ -6,7 +6,8 @@
 
 | 断点 | 观察什么 |
 |---|---|
-| `agent.main.MainAgentConfiguration.agent` | 启动时只发现一次 MCP。主模型拿到 `order_agent` 和 `ticket_agent` 的说明，不含四个私有查询工具 |
+| `agent.main.MainAgentConfiguration.agent` | 主助手接收 Spring 注入的委派入口。主模型拿到 `order_agent` 和 `ticket_agent` 的说明，受保护的查询工具只开放给子助手 |
+| `agent.sub.SubAgentConfiguration` | orderAgentTool 和 ticketAgentTool 分别读取自己的服务 ID，从共享目录选择查询工具，再构造委派入口 |
 | `agent.AgentRuntime.streamEvents` | 每轮新建预算，延用已认证身份、记忆与会话。主 Agent 是唯一连接用户 SSE 和会话存储的实例 |
 | `agent.delegation.ManagedSubAgentTool.callAsync` | 每次模型委派只提供 message。服务端生成 taskId，沿用 turnId，并检查名额和编号来源 |
 | `agent.sub.DomainAgentFactory.create` | 共享模型客户端，每次委派新建 ReActAgent，不继承主会话。领域契约见 `agent.sub.order.OrderAgent` 和 `agent.sub.ticket.TicketAgent` |
@@ -14,6 +15,25 @@
 | `agent.delegation.DomainResult.read` | 核对返回编号、必要字段和错误状态。只允许指定字段进入结果。子模型自由文本不能决定查询是否成功 |
 | `agent.delegation.AgentResponse.asToolResult` | 主模型读到 JSON，可以继续委派、追问或生成回答。这里使用 SDK 的 AgentTool 适配层，以便服务端控制子会话和结果协议 |
 | `ConversationServiceImpl.commitAnswer` | 沿用原来的会话锁、幂等和事务机制，每轮只提交一份主助手回答 |
+
+## 子助手只选择 MCP 服务
+
+在 `application.yml` 中，各子助手通过 `agent.sub-agents.<角色>.mcp-client` 引用 `agent.mcp.clients` 中已配置的服务 ID。主助手只接收委派入口，不读取子助手的服务配置。
+
+```yaml
+agent:
+  sub-agents:
+    order:
+      mcp-client: orders
+    ticket:
+      mcp-client: support
+```
+
+也可以直接设置环境变量 AGENT_ORDER_CLIENT 和 AGENT_TICKET_CLIENT。只有一个服务时可留空。多个服务时必须为每个助手明确选择来源。
+
+例如把订单助手指向 orders，工单助手指向 support。启动时，两个助手从各自的服务目录获得经过全局排除规则、需要用户身份且声明为只读的工具。工具描述和参数来自 MCP。工具改名或新增同类查询后重启应用即可重新发现，无需在 Agent 工程登记工具名。
+
+两个助手指向同一服务时共享查询目录，提示词引导各自的任务范围。需要实际隔离时，应让两个服务分别提供各自的业务能力。模型选择工具，执行层继续按各领域的结果契约裁剪返回字段。当前两类详情查询的非枚举文本参数是业务编号，必须有用户输入或已验证的上游结果作为依据。如果新接口使用自由文本、不同的编号语义或返回新业务结构，仍需适配领域校验。
 
 ## 课堂演示
 

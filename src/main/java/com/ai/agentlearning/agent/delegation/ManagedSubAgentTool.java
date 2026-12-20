@@ -31,15 +31,15 @@ import reactor.core.publisher.Mono;
 @Slf4j
 public final class ManagedSubAgentTool implements AgentTool {
     private final Domain domain;
-    private final Map<String, AgentTool> tools;
+    private final List<AgentTool> tools;
     private final DomainAgentFactory factory;
     private final Duration timeout;
     private final MeterRegistry metrics;
 
-    public ManagedSubAgentTool(Domain domain, Map<String, AgentTool> tools, DomainAgentFactory factory,
+    public ManagedSubAgentTool(Domain domain, List<AgentTool> tools, DomainAgentFactory factory,
                                Duration timeout, MeterRegistry metrics) {
         this.domain = domain;
-        this.tools = Map.copyOf(tools);
+        this.tools = List.copyOf(tools);
         this.factory = factory;
         this.timeout = timeout;
         this.metrics = metrics;
@@ -108,11 +108,10 @@ public final class ManagedSubAgentTool implements AgentTool {
 
     private Mono<DomainResult> invoke(AgentRequest task, AgentCallBudget budget, QueryEvidence evidence) {
         if (tools.isEmpty()) return Mono.just(DomainResult.error(UNAVAILABLE, "NO_DOMAIN_TOOLS"));
-        // 主助手的两次委派可并发，各分支内部仅暴露该领域授权工具。身份签名仍走已有 IdentityGuardedTool。
+        // 主助手的两次委派可并发，各分支使用各自服务提供的查询工具。身份签名仍走已有 IdentityGuardedTool。
         var result = new AtomicReference<DomainResult>();
         var toolkit = new Toolkit(ToolkitConfig.builder().parallel(false).build());
-        tools.forEach((name, tool) -> toolkit.registerAgentTool(
-                new DelegatedQuery(tool, domain, name.equals(domain.detailTool()), evidence, result)));
+        tools.forEach(tool -> toolkit.registerAgentTool(new DelegatedQuery(tool, domain, evidence, result)));
 
         // 不复制父上下文。只传认证身份、追踪号和共享预算，既不注入主记忆，也不共享 Redis 历史。
         var childContext = RuntimeContext.builder().userId(task.userId()).sessionId(task.taskId())

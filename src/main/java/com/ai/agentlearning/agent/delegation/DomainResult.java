@@ -12,6 +12,7 @@ import io.agentscope.core.message.TextBlock;
 import io.agentscope.core.message.ToolResultBlock;
 import io.agentscope.core.message.ToolResultState;
 import java.util.List;
+import java.util.Set;
 
 /** 将测试 MCP 的文本协议转换成可信业务字段。模型只能选择操作，不能自己签发 COMPLETED。 */
 public record DomainResult(AgentStatus status, JsonNode data, String errorCode) {
@@ -21,8 +22,8 @@ public record DomainResult(AgentStatus status, JsonNode data, String errorCode) 
         return new DomainResult(status, null, code);
     }
 
-    /** expected 为 null 表示查列表。详情必须校验返回的编号，避免用错误结果启动下一次委派。 */
-    public static DomainResult read(Domain domain, String expected, ToolResultBlock block) {
+    /** 按真实返回结构区分集合与单笔结果。详情的业务编号必须匹配已经核验的入参。 */
+    public static DomainResult read(Domain domain, Set<String> verified, ToolResultBlock block) {
         if (block.getState() == ToolResultState.DENIED) return error(DENIED, "ACCESS_DENIED");
         String text = block.getOutput().stream().filter(TextBlock.class::isInstance)
                 .map(TextBlock.class::cast).map(TextBlock::getText).findFirst().orElse("").strip();
@@ -35,13 +36,13 @@ public record DomainResult(AgentStatus status, JsonNode data, String errorCode) 
         if (text.startsWith("[mcp-timing] ")) text = text.substring(text.indexOf('\n') + 1);
         try {
             JsonNode body = JSON.readTree(text);
-            if (expected == null && body.isArray()) {
+            if (body.isArray()) {
                 if (body.isEmpty()) return error(NOT_FOUND, "EMPTY");
                 var rows = JSON.createArrayNode();
                 for (var row : body) rows.add(project(domain, row));
                 return new DomainResult(COMPLETED, rows, null);
             }
-            if (expected != null && expected.equals(body.path(domain.idField()).textValue())) {
+            if (body.path(domain.idField()).isTextual() && verified.contains(body.path(domain.idField()).textValue())) {
                 return new DomainResult(COMPLETED, project(domain, body), null);
             }
         } catch (JsonProcessingException | IllegalArgumentException badData) {

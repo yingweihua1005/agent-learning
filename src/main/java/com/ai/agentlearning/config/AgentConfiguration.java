@@ -1,6 +1,7 @@
 package com.ai.agentlearning.config;
 
 import io.agentscope.core.model.GenerateOptions;
+import io.agentscope.core.tool.Toolkit;
 import io.agentscope.extensions.model.openai.OpenAIChatModel;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -8,6 +9,17 @@ import org.springframework.context.annotation.Configuration;
 /** 主子 Agent 共享模型客户端。业务角色、工具和上下文分别装配。 */
 @Configuration
 public class AgentConfiguration {
+
+    /**
+     * 主子助手在启动阶段共用一份经过全局排除和身份包装的目录。
+     * 目录只用于查找工具，不整体交给模型。各助手仍然分别构造自己的 Toolkit。
+     */
+    @Bean
+    Toolkit mcpCatalog(McpToolRegistrar registrar, McpProperties settings) {
+        var catalog = new Toolkit();
+        registrar.register(catalog, settings.excludeTools());
+        return catalog;
+    }
 
     /** 创建可复用的流式 OpenAI 兼容模型客户端。 */
     @Bean
