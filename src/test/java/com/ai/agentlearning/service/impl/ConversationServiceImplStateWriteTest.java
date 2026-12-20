@@ -10,6 +10,9 @@ import static org.mockito.Mockito.timeout;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.ai.agentlearning.observability.DiagnosticSettings;
+import com.ai.agentlearning.observability.DiagnosticWriter;
+import static org.mockito.ArgumentMatchers.argThat;
 import com.ai.agentlearning.agent.AgentRuntime;
 import com.ai.agentlearning.agent.ConversationSummary;
 import com.ai.agentlearning.agent.RollingSummary;
@@ -65,6 +68,7 @@ class ConversationServiceImplStateWriteTest {
     /** mock 的轮次仓储：失败/中断收口不应真正落库。 */
     private TurnRepository turnRepository;
     private TurnTransactionService transactionService;
+    private final DiagnosticWriter writer = mock(DiagnosticWriter.class);
 
     /** 测试用会话标识（必须是合法 UUID，否则会被 normalizeSessionId 拒绝）。 */
     private static final String SESSION = "1e89eb8f-81f3-41ac-b2fa-57dadd7131f8";
@@ -95,6 +99,8 @@ class ConversationServiceImplStateWriteTest {
         when(rollingSummary.refresh(anyString(), any(), any(), any()))
                 .thenReturn(Mono.just(ConversationSummary.EMPTY));
         setField("rollingSummary", rollingSummary);
+        setField("diagnosticSettings", new DiagnosticSettings(true,true,300,14));
+        setField("diagnosticWriter", writer);
         setField("agentRuntime", runtime);
         setField("sessionRepository", sessionRepository);
         setField("turnRepository", turnRepository);
@@ -121,6 +127,15 @@ class ConversationServiceImplStateWriteTest {
     /** 构造一条本次测试使用的提问请求。 */
     private QuestionRequest request() {
         return new QuestionRequest(SESSION, "什么是分布式锁", REQUEST_ID);
+    }
+
+    @Test void startLinksToThisAttemptEvenWhenThereIsNoDelta() {
+        when(runtime.streamEvents(anyString(), anyString(), anyString(), any(), any()))
+                .thenReturn(Flux.just(new KnowledgeFallback(KnowledgeResult.EMPTY)));
+        var start = service.askStream("agent-learning-user", request()).collectList().block().getFirst();
+        org.junit.jupiter.api.Assertions.assertEquals("t", start.data().get("turnId"));
+        org.junit.jupiter.api.Assertions.assertEquals(2, start.data().get("attemptNo"));
+        org.junit.jupiter.api.Assertions.assertEquals(false, start.data().get("replayed"));
     }
 
     @Test void policyFallbackCommitsExactlyOnceAndLeavesRedisForRebuild() {
@@ -189,6 +204,7 @@ class ConversationServiceImplStateWriteTest {
     @Test
     @DisplayName("客户端断开时保留待提交标记")
     void keepsDirtyMarkOnCancel() {
+        when(transactionService.abort(anyString(),any(),eq(true),anyString())).thenReturn(true);
         when(runtime.streamEvents(anyString(), anyString(), anyString(), any(), any())).thenReturn(Flux.never());
 
         StepVerifier.create(service.askStream("agent-learning-user", request()))
@@ -200,6 +216,8 @@ class ConversationServiceImplStateWriteTest {
         verify(lock, timeout(2000)).release();
         verify(lock, after(300).never()).finishStateWrite(anyString());
         verify(transactionService, timeout(2000)).abort(anyString(), eq(new TurnExecution(SESSION, "t", 2)), eq(true), anyString());
+        verify(writer, timeout(2000)).submit(argThat(snapshot -> snapshot.status().equals("INTERRUPTED")
+                && snapshot.errorCode().equals("CLIENT_DISCONNECTED") && snapshot.count("SESSION_UNLOCK")==1));
     }
 
     /**
@@ -217,5 +235,7 @@ class ConversationServiceImplStateWriteTest {
         service.askStream("agent-learning-user", request()).blockLast();
 
         verify(lock, timeout(2000)).release();
+        // abort 未赢得数据库条件更新，不能覆盖另一线程的成功结果。
+        verify(writer, after(100).never()).submit(any());
     }
 }

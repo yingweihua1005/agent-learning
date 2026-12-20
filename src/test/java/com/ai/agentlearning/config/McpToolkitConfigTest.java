@@ -260,6 +260,18 @@ class McpToolkitConfigTest {
     }
 
     /** 通过真实 Toolkit 触发一次工具调用，模拟指定用户发起。 */
+    @Test void traceCountsOnlyRealRemoteRequestsAndDoesNotCollectArguments() {
+        when(remote.getName()).thenReturn("test");
+        when(remote.callTool(any(),any(),any())).thenReturn(Mono.just(
+                McpSchema.CallToolResult.builder().addTextContent("private-response").build()));
+        var trace = new com.ai.agentlearning.observability.TurnTrace(50);
+        new ValidatingMcpClient(remote,"test__").callTool("orders", Map.of("orderNo","private-id"))
+                .contextWrite(c -> c.put(com.ai.agentlearning.observability.TurnTrace.Node.class,trace.root)).block();
+        var snapshot = trace.finish("u",new com.ai.agentlearning.entity.TurnExecution("s","t",1),"SUCCEEDED",null);
+        assertEquals(1,snapshot.count("MCP"));
+        org.junit.jupiter.api.Assertions.assertFalse(snapshot.nodes().toString().contains("private-"));
+    }
+
     private static void invoke(Toolkit toolkit, String user, String name, Map<String, Object> input) {
         var call = ToolUseBlock.builder().name(name).id("call-" + name).input(input).build();
         var context = RuntimeContext.builder().userId(user).build();

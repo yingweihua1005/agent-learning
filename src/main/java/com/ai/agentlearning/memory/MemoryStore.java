@@ -50,19 +50,31 @@ public class MemoryStore {
             WHERE user_id=? AND turn_id=? AND status='SUCCEEDED' AND attempt_no=? AND memory_epoch=?
             """,(r,i)->new Source(r.getLong(1),run.turn,r.getString(2),r.getLong(3),run.question),
                 run.user,run.turn,run.attempt,run.epoch);
-        synchronized (run.pending) {
-            for (var c : run.pending.values()) apply(run.user,source,c,"TOOL");
+        var write = run.diagnostic.child("MEMORY_WRITE","事务内处理记忆候选");
+        try {
+            synchronized (run.pending) {
+                write.attr("pending",run.pending.size());
+                for (var c : run.pending.values()) apply(run.user,source,c,"TOOL");
+            }
+            boolean distill = !MemoryPolicy.unsafe(source.text);
+            write.attr("distill",distill);
+            if (distill) scheduleDistillation(run,source);
+            write.end("SUCCESS");
+        } catch (RuntimeException error) {
+            write.error(error);
+            throw error;
         }
-        if (!MemoryPolicy.unsafe(source.text)) {
-            db.update("""
-                INSERT INTO agent_memory_job(user_id,kind,ref_id,session_id,epoch,due_at)
-                VALUES(?,'DISTILL',?,?,?,TIMESTAMPADD(SECOND,?,NOW(6)))
-                """,run.user,source.id,source.session,s.epoch,idle);
-            db.update("""
-                UPDATE agent_memory_job SET due_at=TIMESTAMPADD(SECOND,?,NOW(6))
-                WHERE user_id=? AND session_id=? AND kind='DISTILL' AND status='READY' AND attempts=0
-                """,idle,run.user,source.session);
-        }
+    }
+
+    private void scheduleDistillation(MemoryRun run, Source source) {
+        db.update("""
+            INSERT INTO agent_memory_job(user_id,kind,ref_id,session_id,epoch,due_at)
+            VALUES(?,'DISTILL',?,?,?,TIMESTAMPADD(SECOND,?,NOW(6)))
+            """,run.user,source.id,source.session,run.epoch,idle);
+        db.update("""
+            UPDATE agent_memory_job SET due_at=TIMESTAMPADD(SECOND,?,NOW(6))
+            WHERE user_id=? AND session_id=? AND kind='DISTILL' AND status='READY' AND attempts=0
+            """,idle,run.user,source.session);
     }
 
     record Source(long id,String turn,String session,long revision,String text) {}

@@ -1,5 +1,6 @@
 package com.ai.agentlearning.config;
 
+import com.ai.agentlearning.observability.TurnTrace;
 import io.agentscope.core.tool.mcp.McpClientWrapper;
 import io.modelcontextprotocol.spec.McpSchema;
 import java.util.HashSet;
@@ -17,6 +18,7 @@ import reactor.core.publisher.Mono;
 final class ValidatingMcpClient extends McpClientWrapper {
 
     /** OpenAI 兼容的函数名限制适用于完整名称，截断或替换可能合并不同工具。 */
+    private static final Pattern TIMING = Pattern.compile("\\b(auth|db|total)=([0-9]{1,12})ms\\b");
     private static final Pattern FUNCTION_NAME = Pattern.compile("[a-zA-Z0-9_-]{1,64}");
     private final McpClientWrapper delegate;
     private final String prefix;
@@ -104,7 +106,18 @@ final class ValidatingMcpClient extends McpClientWrapper {
             var outbound = new LinkedHashMap<>(arguments);
             context.<String>getOrEmpty(IdentityGuardedTool.TOKEN_KEY)
                     .ifPresent(token -> outbound.put("callerToken", token));
-            return delegate.callTool(toolName, outbound, meta);
+            var node = TurnTrace.from(context).child("MCP",toolName).attr("client",prefix);
+            return Mono.defer(() -> delegate.callTool(toolName, outbound, meta))
+                    .doOnNext(result -> {
+                        if (node != TurnTrace.OFF && result.content() != null && !result.content().isEmpty()
+                                && result.content().getFirst() instanceof McpSchema.TextContent text
+                                && text.text() != null && text.text().startsWith("[mcp-timing] ")) {
+                            var matcher = TIMING.matcher(text.text().substring(0,Math.min(256,text.text().length()))
+                                    .split("\n",2)[0]);
+                            while (matcher.find()) node.attr(matcher.group(1)+"Ms",Long.parseLong(matcher.group(2)));
+                        }
+                        node.end(Boolean.TRUE.equals(result.isError()) ? "FAILED" : "SUCCESS");
+                    }).doOnError(node::error).doFinally(node::terminal);
         });
     }
 

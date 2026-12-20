@@ -1,5 +1,8 @@
 package com.ai.agentlearning.service.impl;
 
+import com.ai.agentlearning.observability.DiagnosticSettings;
+import com.ai.agentlearning.observability.DiagnosticWriter;
+import com.ai.agentlearning.observability.TurnTrace;
 import com.ai.agentlearning.concurrency.RedisLockService;
 import com.ai.agentlearning.concurrency.SessionLock;
 import com.ai.agentlearning.config.ConcurrencyProperties;
@@ -54,6 +57,8 @@ public class TurnSweeperImpl implements TurnSweeper {
     /** turn 表数据访问层。 */
     @Resource
     private TurnRepository turnRepository;
+    @Resource private DiagnosticSettings diagnosticSettings;
+    @Resource private DiagnosticWriter diagnosticWriter;
     @Resource
     private TurnTransactionService transactions;
     /** 分布式锁服务，用于保证多 Pod 下只有一个实例执行扫描。 */
@@ -102,6 +107,10 @@ public class TurnSweeperImpl implements TurnSweeper {
             for (Turn row : turnRepository.expiredAttempts(startedBefore)) {
                 if (transactions.abort(row.getUserId(), TurnExecution.of(row), true, ORPHAN_REASON)) {
                     expired++;
+                    if (diagnosticSettings.allows(row.getUserId())) {
+                        diagnosticWriter.submit(TurnTrace.recovered(row.getUserId(), TurnExecution.of(row),
+                                row.getAttemptStartedAt().atZone(java.time.ZoneId.systemDefault()).toInstant()));
+                    }
                 }
             }
             if (expired > 0) {

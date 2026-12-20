@@ -1,5 +1,6 @@
 package com.ai.agentlearning.token;
 
+import com.ai.agentlearning.observability.TurnTrace;
 import com.ai.agentlearning.agent.orchestration.AgentCallBudget;
 import com.ai.agentlearning.knowledge.KnowledgeMode;
 import com.ai.agentlearning.knowledge.KnowledgeRun;
@@ -112,6 +113,15 @@ public class TokenBudgetMiddleware implements MiddlewareBase {
 
     private Flux<AgentEvent> prepare(RuntimeContext context, ReasoningInput input,
             Function<ReasoningInput, Flux<AgentEvent>> next, MemoryRun run, boolean enabled) {
+        var reasoning = TurnTrace.from(context).child("REASONING","推理与上下文组装");
+        var check = reasoning.child("BUDGET","输入预算").attr("maxInput",properties.maxInputTokens())
+                .attr("before",input.messages().size()).attr("memoryEnabled",enabled);
+        Function<ReasoningInput,Flux<AgentEvent>> proceed = prepared -> {
+            check.attr("after",prepared.messages().size()).end(properties.enabled() ? "SUCCESS" : "SKIPPED");
+            return Flux.defer(() -> next.apply(prepared)).contextWrite(c -> c.put(TurnTrace.Node.class, reasoning))
+                    .doOnComplete(() -> reasoning.end("SUCCESS")).doOnError(reasoning::error)
+                    .doFinally(reasoning::terminal);
+        };
         String summary = context == null ? null : context.get(CONVERSATION_SUMMARY);
         if (run != null && !enabled) input = withoutTool(input, MemoryTools.SAVE_TOOL_NAME);
         KnowledgeRun knowledge = context == null ? null : context.get(KnowledgeRun.class);
@@ -133,11 +143,13 @@ public class TokenBudgetMiddleware implements MiddlewareBase {
             messages = fitHistory(messages, historyStart, questionIndex, input, summary, knowledgeMessage);
         }
         boolean trimmed = messages != input.messages();
+        check.attr("historyRemoved",Math.max(0,input.messages().size()-messages.size()));
         boolean changed = trimmed;
         // 仅修改本次 ReasoningInput，不将检索片段写进历史，也不打断工具调用与工具结果的配对。
         if (knowledgeMessage != null) {
             messages = new ArrayList<>(messages);
             messages.add(historyStart, knowledgeMessage);
+            knowledge.describe(check);
             changed = true;
         }
         if (enabled) {
@@ -157,6 +169,7 @@ public class TokenBudgetMiddleware implements MiddlewareBase {
                     remaining-=cost;
                     prepared.add(historyStart+1+count++,msg);
                 }
+                check.attr("memoryInjected",count).attr("memoryCandidates",run.facts.size());
                 meterRegistry.counter("ltm.recall.injected").increment(count);
                 messages=prepared;
                 changed=true;
@@ -168,13 +181,16 @@ public class TokenBudgetMiddleware implements MiddlewareBase {
         // 开关关闭时跳过 token 准入（灰度对照口径），但仍放行并计一次放行。
         if (!properties.enabled()) {
             passedCounter.increment();
-            return changed ? next.apply(new ReasoningInput(messages, input.tools(), input.options()))
-                    : next.apply(input);
+            return changed ? proceed.apply(new ReasoningInput(messages, input.tools(), input.options()))
+                    : proceed.apply(input);
         }
 
         // 准入与裁剪共用 tokenCounter，确保口径一致；超限即 fail-closed，不调用 next。
         int total = tokenCounter.countMessages(messages) + tokenCounter.countTools(input.tools());
+        check.attr("estimatedTokens",total);
         if (total > properties.maxInputTokens()) {
+            check.attr("reason","WINDOW_LIMIT").end("REJECTED");
+            reasoning.end("REJECTED");
             // 能走到这里说明历史已裁到最少、仍超限，根因是本轮提问自身过长。
             rejectedCounter.increment();
             return Flux.error(new TokenBudgetExceededException(total, properties.maxInputTokens()));
@@ -182,17 +198,19 @@ public class TokenBudgetMiddleware implements MiddlewareBase {
         // 单次窗口检查通过后，再扣除本轮主、子模型共享的输入配额。计费口径为本地估算，
         // 重试、输出和摘要请求由各自调用方控制，不能将该值当成服务商账单。
         AgentCallBudget budget = context == null ? null : context.get(AgentCallBudget.KEY);
-        if (budget != null && !budget.reserveTokens(total)) {
+        if (budget != null && !budget.reserveTokens(total,check)) {
+            check.attr("reason","TURN_TOKEN_LIMIT").end("REJECTED");
+            reasoning.end("REJECTED");
             rejectedCounter.increment();
             return Flux.error(new IllegalStateException("本轮多智能体输入预算已用完，请拆分问题"));
         }
         // 裁剪是否实际发生决定计 trimmed 还是 passed，二者互斥。
         if (trimmed) {
             trimmedCounter.increment();
-            return next.apply(new ReasoningInput(messages, input.tools(), input.options()));
+            return proceed.apply(new ReasoningInput(messages, input.tools(), input.options()));
         }
         passedCounter.increment();
-        return changed ? next.apply(new ReasoningInput(messages,input.tools(),input.options())) : next.apply(input);
+        return changed ? proceed.apply(new ReasoningInput(messages,input.tools(),input.options())) : proceed.apply(input);
     }
 
     /** 只从本次模型请求移除指定工具，不改变单例 Toolkit 或其他工具的可见范围。 */

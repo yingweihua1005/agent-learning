@@ -38,6 +38,8 @@ class TurnTransactionServiceImplTest {
         var request = new QuestionRequest("s", "Q", "r");
         var row = new Turn();
         row.setSessionId("s");
+        row.setTurnId("t");
+        row.setAttemptNo(2);
         row.setStatus("SUCCEEDED");
         row.setAnswer("cached");
         row.setRequestPayload(RequestFingerprint.payload(request));
@@ -45,7 +47,9 @@ class TurnTransactionServiceImplTest {
         when(sessions.lockOwned("u","s")).thenReturn(true);
         when(lock.isOwner()).thenReturn(true);
         when(turns.findByUserAndRequestId("u","r")).thenReturn(row);
-        assertEquals("cached", service.begin("u","s",false,request,lock).answer());
+        var admission = service.begin("u","s",false,request,lock);
+        assertEquals("cached", admission.answer());
+        assertEquals(new TurnExecution("s","t",2), admission.execution());
         verify(turns, never()).restart(any(),any());
         verifyNoInteractions(snapshots);
     }

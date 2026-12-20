@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <title>监控面板 · AgentScope</title>
+    <link rel="stylesheet" href="/monitor.css">
+    <script src="/monitor.js" defer></script>
+</head>
+<body>
+<header>
+    <div class="wrap toolbar">
+        <div class="brand">
+            <svg class="logo" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12h5l3-9 4 18 3-9h5"/></svg>
+            AgentScope <span class="slash">/</span> <h1>监控面板</h1>
+        </div>
+        <a href="/" class="back"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12H4m7-7-7 7 7 7"/></svg>返回对话</a>
+    </div>
+</header>
+<main class="wrap">
+    <div id="error" role="alert" hidden></div>
+    <section id="setup" class="panel" hidden>
+        <h2>当前账号尚未开启诊断</h2>
+        <p>设置 <code>AGENT_DIAGNOSTICS_ENABLED=true</code>，配置已有的账号认证后重启。面板只显示当前账号开启后产生的记录。</p>
+        <p>仅限本机单人使用时，可以用 <code>--spring.profiles.active=monitor-local</code> 启动，服务将绑定在 127.0.0.1。</p>
+    </section>
+    <div id="dashboard">
+        <div class="toolbar section-title">
+            <div class="heading"><h2>运行概览</h2><span id="updated" role="status">正在读取…</span></div>
+            <div class="actions">
+                <select id="hours" aria-label="统计范围">
+                    <option value="1">近 1 小时</option><option value="6">近 6 小时</option>
+                    <option value="24" selected>近 24 小时</option><option value="168">近 7 天</option>
+                </select>
+                <label><input id="auto" type="checkbox">自动刷新 · 30s</label>
+                <button id="refresh"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 9a8.4 8.4 0 1 0 .1 6M20 4v5h-5"/></svg>刷新</button>
+            </div>
+        </div>
+        <div id="metrics"></div>
+        <div id="charts">
+            <section class="panel chart">
+                <div class="toolbar">
+                    <select id="series" aria-label="趋势指标">
+                        <option value="executions">执行趋势</option>
+                        <option value="duration">平均耗时</option>
+                        <option value="tokens">Token 趋势</option>
+                    </select>
+                    <div class="legend" id="legend"></div>
+                </div>
+                <div id="trend" aria-label="24 个时间段的指标趋势"></div>
+                <div id="axis"></div>
+            </section>
+            <section class="panel chart">
+                <div class="toolbar"><h3>组件调用</h3><span>次数</span></div>
+                <div id="components"></div>
+            </section>
+        </div>
+        <div class="toolbar section-title"><h2>单轮诊断</h2><span>当前账号 · 按执行尝试统计</span></div>
+        <div id="workspace">
+            <section class="panel" id="recent">
+                <div class="toolbar"><h3>最近执行</h3><span id="count"></span></div>
+                <div class="filters">
+                    <select id="status" aria-label="按执行状态筛选">
+                        <option value="">全部状态</option><option value="SUCCEEDED">已完成</option>
+                        <option value="DEGRADED">完成但有降级</option><option value="FAILED">失败</option>
+                        <option value="INTERRUPTED">中断</option>
+                    </select>
+                    <select id="agent" aria-label="按 Agent 筛选"><option value="">全部 Agent</option></select>
+                </div>
+                <div id="records"></div>
+                <button id="more" hidden>加载更多</button>
+            </section>
+            <section id="detail" class="panel" aria-label="执行详情" tabindex="-1">
+                <p class="empty">正在读取执行详情…</p>
+            </section>
+        </div>
+        <footer>仅展示已结束且已保存的执行。重试单独计数，回放不重复计入。Token 仅统计模型已上报的用量。</footer>
+    </div>
+</main>
+</body>
+</html>

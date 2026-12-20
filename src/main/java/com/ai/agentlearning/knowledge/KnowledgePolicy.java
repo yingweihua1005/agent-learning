@@ -4,7 +4,7 @@ import com.ai.agentlearning.config.KnowledgeProperties;
 import java.util.regex.Pattern;
 
 /** 明确政策咨询优先于个人查询。只有纯政策问题才可在未命中时直接降级，混合任务仍交给主助手。 */
-public record KnowledgePolicy(KnowledgeMode mode, boolean policyOnly) {
+public record KnowledgePolicy(KnowledgeMode mode, boolean policyOnly, String reason) {
     private static final Pattern GREETING = Pattern.compile("(?i)(你好呀?|您好|在吗|谢谢你?|多谢|再见|hi|hello)[！!。？?，,~～]*");
     private static final Pattern RULE = Pattern.compile(
             "规则|政策|规定|流程|条件|收费|多少钱|费用标准|保修|质保|赔偿|赔付|补偿|"
@@ -16,17 +16,18 @@ public record KnowledgePolicy(KnowledgeMode mode, boolean policyOnly) {
             + "(?:查|看|最近|列出).{0,12}(?:订单|工单|退款|物流)|(?:订单|工单|退款|物流).{0,10}(?:状态|进度|详情|列表|到了吗|到账了吗)");
 
     public static KnowledgePolicy resolve(String question, KnowledgeProperties.Policy policy) {
-        if (!policy.enabled()) return new KnowledgePolicy(KnowledgeMode.AUTO, false);
+        if (!policy.enabled()) return new KnowledgePolicy(KnowledgeMode.AUTO, false,"POLICY_DISABLED");
         String text = question.replaceAll("(?U)\\s+", "");
-        if (GREETING.matcher(text).matches()) return new KnowledgePolicy(KnowledgeMode.SKIP, false);
+        if (GREETING.matcher(text).matches()) return new KnowledgePolicy(KnowledgeMode.SKIP, false,"GREETING");
         boolean personal = PERSONAL.matcher(text).find();
         // “如果已签收再查退款政策”需要先通过领域工具验证上游条件。
         if (personal && text.matches(".*(?:如果|若|只有).{1,40}再(?:查|搜|看|问).*")) {
-            return new KnowledgePolicy(KnowledgeMode.AUTO, false);
+            return new KnowledgePolicy(KnowledgeMode.AUTO, false,"CONDITIONAL_QUERY");
         }
-        if (RULE.matcher(text).find() || policy.requiredTerms().stream().anyMatch(text::contains)) {
-            return new KnowledgePolicy(KnowledgeMode.REQUIRED, !personal);
+        boolean rule = RULE.matcher(text).find();
+        if (rule || policy.requiredTerms().stream().anyMatch(text::contains)) {
+            return new KnowledgePolicy(KnowledgeMode.REQUIRED, !personal,rule ? "POLICY_KEYWORD" : "CUSTOM_REQUIRED_TERM");
         }
-        return new KnowledgePolicy(personal ? KnowledgeMode.AUTO : policy.defaultMode(), false);
+        return new KnowledgePolicy(personal ? KnowledgeMode.AUTO : policy.defaultMode(), false,personal ? "PERSONAL_QUERY" : "DEFAULT_MODE");
     }
 }

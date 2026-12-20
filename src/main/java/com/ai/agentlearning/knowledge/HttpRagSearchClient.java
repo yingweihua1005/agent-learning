@@ -1,5 +1,6 @@
 package com.ai.agentlearning.knowledge;
 
+import com.ai.agentlearning.observability.TurnTrace;
 import com.ai.agentlearning.config.KnowledgeProperties;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -52,7 +53,15 @@ public final class HttpRagSearchClient implements RagSearchClient, AutoCloseable
     }
 
     @Override public Mono<List<KnowledgeDocument>> search(String query, String userId, String turnId) {
-        return Mono.fromCallable(() -> {
+        return Mono.deferContextual(ctx -> {
+            var node = TurnTrace.from(ctx).child("RAG_HTTP","调用知识平台")
+                    .attr("topK",settings.topK()).attr("hybrid",settings.hybrid()).attr("rerank",settings.rerankerEnabled());
+            return Mono.fromCallable(() -> searchBlocking(query,turnId,node)).doOnError(node::error)
+                    .doOnNext(result -> node.end("SUCCESS")).doFinally(node::terminal);
+        }).subscribeOn(Schedulers.boundedElastic());
+    }
+
+    private List<KnowledgeDocument> searchBlocking(String query,String turnId,TurnTrace.Node node) throws Exception {
             var request = HttpRequest.newBuilder(searchUri(query)).timeout(settings.timeout())
                     .header("Accept", "application/json")
                     .header("X-Client-Key", settings.clientKey())
@@ -61,16 +70,16 @@ public final class HttpRagSearchClient implements RagSearchClient, AutoCloseable
                     .header("X-Trace-Id", turnId)
                     .GET().build();
             var response = http.send(request, HttpResponse.BodyHandlers.ofInputStream());
+            node.attr("httpStatus",response.statusCode());
             try (var stream = response.body()) {
                 if (response.statusCode() / 100 != 2) throw new IllegalStateException("知识服务 HTTP " + response.statusCode());
                 byte[] bytes = stream.readNBytes(MAX_BYTES + 1);
                 if (bytes.length > MAX_BYTES) throw new IllegalStateException("知识检索响应过长");
-                return acceptedHits(json.readValue(bytes, Response.class), turnId);
+                return acceptedHits(json.readValue(bytes, Response.class), turnId, node);
             }
-        }).subscribeOn(Schedulers.boundedElastic());
     }
 
-    private List<KnowledgeDocument> acceptedHits(Response response, String turnId) {
+    private List<KnowledgeDocument> acceptedHits(Response response, String turnId, TurnTrace.Node node) {
         if (response == null || !Integer.valueOf(0).equals(response.code()) || response.data() == null) {
             throw new IllegalStateException("知识平台返回业务错误");
         }
@@ -80,6 +89,13 @@ public final class HttpRagSearchClient implements RagSearchClient, AutoCloseable
         }
         // 平台可能有候选命中但明确要求转人工。拒答时不将候选片段交给主模型。
         boolean accepted = data.answerable() && "ANSWER_FROM_EVIDENCE".equals(data.decision());
+        node.attr("answerable",data.answerable()).attr("decision",data.decision())
+                .attr("returned",data.hits().size()).attr("accepted",accepted ? data.hits().size() : 0);
+        var trace = data.trace();
+        if (trace != null) {
+            node.attr("bm25Hits",trace.bm25Hits()).attr("knnHits",trace.knnHits())
+                    .attr("rerankKept",trace.rerankKept()).attr("cacheHit",trace.cacheHit());
+        }
         log.info("知识检索 turnId={} accepted={} hits={} trace={}", turnId, accepted, data.hits().size(), data.trace());
         return accepted ? data.hits() : List.of();
     }

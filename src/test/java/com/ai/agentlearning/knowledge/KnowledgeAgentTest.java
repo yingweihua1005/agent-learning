@@ -192,6 +192,28 @@ class KnowledgeAgentTest {
         }
     }
 
+    @Test void diagnosticsCaptureNestedCallsWithoutBusinessData() {
+        mixed = true;
+        runner().withUserConfiguration(Orders.class, DomainAgentFactory.class).run(ctx -> {
+            var trace = new com.ai.agentlearning.observability.TurnTrace(300);
+            var run = new MemoryRun("u","订单 A100 还能退款吗？","turn",1);
+            run.diagnostic = trace.root;
+            ctx.getBean(AgentRuntime.class).streamEvents("u","s",run.question,null,run).blockLast(Duration.ofSeconds(8));
+            var s = trace.finish("u",new com.ai.agentlearning.entity.TurnExecution("s","turn",1),"SUCCEEDED",null);
+            assertEquals(5,s.count("MODEL"));
+            assertEquals(5,s.count("BUDGET"));
+            assertEquals(2,s.count("AGENT"));
+            assertEquals(1,s.count("DELEGATION"));
+            assertEquals(2,s.count("RAG_SEARCH"));
+            assertEquals(2,s.sum("RAG_FILTER","added"));
+            assertEquals(0,s.count("MCP"),"local stub is not a remote call");
+            assertFalse(s.nodes().stream().anyMatch(n->n.status().equals("CANCELLED")),s.nodes().toString());
+            for (String secret : List.of("A100","知识证据XYZ","签收条款ABC","DELIVERED")) {
+                assertFalse(s.nodes().toString().contains(secret));
+            }
+        });
+    }
+
     @Test void mainCombinesPrefetchOrderAndFollowUpWithoutExposingKnowledgeToChild() {
         mixed = true;
         runner().withUserConfiguration(Orders.class, DomainAgentFactory.class).run(ctx -> {

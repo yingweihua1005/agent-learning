@@ -2,6 +2,10 @@ package com.ai.agentlearning.service.impl;
 
 import com.ai.agentlearning.memory.MemoryRun;
 import com.ai.agentlearning.knowledge.KnowledgeFallback;
+import com.ai.agentlearning.observability.AttemptDiagnostic;
+import com.ai.agentlearning.observability.DiagnosticSettings;
+import com.ai.agentlearning.observability.DiagnosticWriter;
+import com.ai.agentlearning.observability.TurnTrace;
 import com.ai.agentlearning.agent.AgentContextMessage;
 import com.ai.agentlearning.agent.AgentRuntime;
 import com.ai.agentlearning.agent.ConversationSummary;
@@ -98,6 +102,9 @@ import reactor.core.scheduler.Schedulers;
 @Service
 public class ConversationServiceImpl implements ConversationService {
 
+    @Resource private DiagnosticSettings diagnosticSettings;
+    @Resource private DiagnosticWriter diagnosticWriter;
+
     private static final Logger LOGGER = LoggerFactory.getLogger(ConversationServiceImpl.class);
 
     /** 单页会话列表最大条数。 */
@@ -145,9 +152,13 @@ public class ConversationServiceImpl implements ConversationService {
      */
     @Override
     public Flux<StreamChunk> askStream(String userId, QuestionRequest input) {
+        var trace = diagnosticSettings.start(userId);
+        var root = trace == null ? TurnTrace.OFF : trace.root;
+        var lookup = root.child("IDEMPOTENCY", "幂等检查");
         QuestionRequest request = new QuestionRequest(normalizeSessionId(input.sessionId()),
                 input.question(), input.requestId());
         Turn existing = turnTransactionService.lookup(userId, request);
+        lookup.attr("existing", existing != null).end("SUCCESS");
         if (existing != null && "SUCCEEDED".equals(existing.getStatus())) {
             return replay(existing);
         }
@@ -157,18 +168,22 @@ public class ConversationServiceImpl implements ConversationService {
         boolean create = existing == null && request.sessionId() == null;
         String sessionId = create ? UUID.randomUUID().toString()
                 : existing != null ? existing.getSessionId() : request.sessionId();
+        var acquire = root.child("SESSION_LOCK","获取会话锁");
         SessionLock lock = lockService.tryAcquire(SESSION_LOCK_PREFIX + sessionId, sessionId);
         if (lock == null) {
             throw new SessionBusyException("上一条回答还在生成中，请稍后再试");
         }
+        acquire.end("SUCCESS");
+        var begin = root.child("TURN_BEGIN","受理提问");
         TurnExecution execution;
         try {
             var admission = turnTransactionService.begin(userId, sessionId, create, request, lock);
             if (admission.answer() != null) {
                 lock.release();
-                return Flux.just(startChunk(sessionId), doneChunk(sessionId, admission.answer()));
+                return Flux.just(startChunk(admission.execution(), true), doneChunk(sessionId, admission.answer()));
             }
             execution = admission.execution();
+            begin.attr("attempt",execution.attemptNo()).attr("newSession",create).end("SUCCESS");
         } catch (DuplicateKeyException conflict) {
             // 事务代理已经回滚候选会话。只处理用户请求键碰撞，其他唯一键错误不能掩盖。
             lock.release();
@@ -185,20 +200,24 @@ public class ConversationServiceImpl implements ConversationService {
             lock.release();
             throw error;
         }
+        var diagnostic = new AttemptDiagnostic(trace,diagnosticWriter,userId,execution);
+        var prepare = root.child("PREPARE","准备会话");
         try {
             boolean rebuild = lock.beginStateWrite(dirtyKey(sessionId), dirtyTtl());
             ConversationSummary summary = sessionRepository.loadSummary(userId, sessionId);
-            restoreRecentState(userId, sessionId, rebuild, summary, lock);
-            return buildChunks(userId, execution, request.question(), summary, lock);
+            restoreRecentState(userId, sessionId, rebuild, summary, lock, prepare);
+            prepare.end("SUCCESS");
+            return buildChunks(userId, execution, request.question(), summary, lock, diagnostic);
         } catch (RuntimeException error) {
-            abort(userId, execution, false, "会话准备失败");
-            lock.release();
+            prepare.error(error);
+            abort(userId, execution, false, "会话准备失败", diagnostic, "PREPARE_FAILED");
+            release(lock, diagnostic);
             throw error;
         }
     }
 
     private Flux<StreamChunk> replay(Turn row) {
-        return Flux.just(startChunk(row.getSessionId()), doneChunk(row.getSessionId(), row.getAnswer()));
+        return Flux.just(startChunk(TurnExecution.of(row), true), doneChunk(row.getSessionId(), row.getAnswer()));
     }
 
     /**
@@ -224,9 +243,10 @@ public class ConversationServiceImpl implements ConversationService {
      * @return 前端可直接消费的事件流
      */
     private Flux<StreamChunk> buildChunks(String userId, TurnExecution execution, String question,
-            ConversationSummary previousSummary, SessionLock lock) {
+            ConversationSummary previousSummary, SessionLock lock, AttemptDiagnostic diagnostic) {
         String sessionId = execution.sessionId();
         MemoryRun run = new MemoryRun(userId, question, execution.turnId(), execution.attemptNo());
+        run.diagnostic = diagnostic.root();
         AtomicBoolean committed = new AtomicBoolean();
         Mono<Void> deadline = Mono.delay(concurrencyProperties.generationTimeout())
                 .then(Mono.error(new TimeoutException("模型生成超时")));
@@ -234,32 +254,33 @@ public class ConversationServiceImpl implements ConversationService {
                 .then(Mono.error(new SessionBusyException("本轮已失去会话锁，请重试")));
 
         Flux<StreamChunk> answer = Mono.defer(() ->
-                        rollingSummary.refresh(userId, execution, previousSummary, lock))
+                        rollingSummary.refresh(userId, execution, previousSummary, lock)
+                                .contextWrite(ctx -> ctx.put(TurnTrace.Node.class, diagnostic.root())))
                 .publishOn(Schedulers.boundedElastic())
                 .flatMapMany(summary -> {
                     if (!lock.isOwner()) {
                         return Flux.error(new SessionBusyException("本轮已失去会话锁，请重试"));
                     }
                     if (summary.throughTurnId() != previousSummary.throughTurnId()) {
-                        restoreRecentState(userId, sessionId, true, summary, lock);
+                        restoreRecentState(userId, sessionId, true, summary, lock, diagnostic.root());
                     }
                     return agentRuntime.streamEvents(userId, sessionId, question, summary.text(), run);
                 })
                 .takeUntilOther(Mono.firstWithSignal(deadline, leaseLost))
                 // 收尾要做 JDBC 与 Redis，必须离开事件线程；预取 1 个避免背压堆积。
                 .publishOn(Schedulers.boundedElastic(), 1)
-                .<StreamChunk>handle((event, sink) -> translate(run, event, sink, execution, lock, committed))
+                .<StreamChunk>handle((event, sink) -> translate(run, event, sink, execution, lock, committed, diagnostic))
                 .concatWith(Mono.defer(() -> committed.get() ? Mono.empty()
                         : Mono.error(new IllegalStateException("模型事件流结束但没有最终结果"))))
-                .onErrorResume(exception -> Flux.just(failureChunk(userId, execution, exception)));
+                .onErrorResume(exception -> Flux.just(failureChunk(userId, execution, exception, diagnostic)));
 
-        return Flux.concat(Flux.just(startChunk(sessionId)), withHeartbeat(answer))
+        return Flux.concat(Flux.just(startChunk(execution, false)), withHeartbeat(answer))
                 .doOnCancel(() -> {
                     // 客户端断开：AgentScope 的 onCallCancelled 已经保存了 AgentState，
                     // 所以这里只把数据库轮次从 RUNNING 收口为 INTERRUPTED，保留 Redis 上下文。
                     // 断开时本轮没有完成，不做压缩：压缩只对已完成的轮次有意义。
                     LOGGER.info("客户端断开流式连接，sessionId={}, turnId={}", sessionId, execution.turnId());
-                    abort(userId, execution, true, "客户端断开");
+                    abort(userId, execution, true, "客户端断开", diagnostic, "CLIENT_DISCONNECTED");
                 })
                 // 锁必须在最外层释放：doFinally 覆盖完成、错误、取消三种终止信号。
                 // 这里【不】清除待提交标记：AgentScope 的 saveStateAfterCallFailure 在调用失败时
@@ -268,7 +289,7 @@ public class ConversationServiceImpl implements ConversationService {
                 // 「Redis 是否被写脏」的判据，token 准入拒绝同样会污染状态，必须留给下一轮重建。
                 .doFinally(signal -> {
                     LOGGER.debug("释放会话锁，sessionId={}, turnId={}, signal={}", sessionId, execution.turnId(), signal);
-                    lock.release();
+                    release(lock, diagnostic);
                 });
     }
 
@@ -303,10 +324,11 @@ public class ConversationServiceImpl implements ConversationService {
      * @param committed 是否已提交最终回答
      */
     private void translate(MemoryRun run, AgentEvent event, SynchronousSink<StreamChunk> sink,
-            TurnExecution execution, SessionLock lock, AtomicBoolean committed) {
+            TurnExecution execution, SessionLock lock, AtomicBoolean committed, AttemptDiagnostic diagnostic) {
         if (event instanceof TextBlockDeltaEvent delta) {
             // 分片可能为 null（模型返回空块），统一成空串，避免前端做 null 判断。
             String text = delta.getDelta() == null ? "" : delta.getDelta();
+            if (!text.isBlank()) diagnostic.firstText();
             sink.next(new StreamChunk("delta", Map.of("text", text)));
             return;
         }
@@ -314,6 +336,7 @@ public class ConversationServiceImpl implements ConversationService {
             // 正常结果已由 AgentScope 保存状态。前置检索直接降级的情况由 commitAnswer 单独处理。
             String answer = commitAnswer(run, execution, result, lock);
             committed.set(true);
+            diagnostic.confirmed("SUCCEEDED", null);
             sink.next(doneChunk(execution.sessionId(), answer));
             sink.complete();
         }
@@ -346,16 +369,32 @@ public class ConversationServiceImpl implements ConversationService {
         }
         // 提交失败必须上抛：此时轮次状态不确定，不能对客户端宣称成功。
         String userId = run.user;
-        turnTransactionService.completeTurn(userId, execution, answer, lock, run);
+        var commit = run.diagnostic.child("TURN_COMMIT","提交回答");
+        try {
+            turnTransactionService.completeTurn(userId, execution, answer, lock, run);
+            commit.end("SUCCESS");
+        } catch (RuntimeException e) {
+            commit.error(e);
+            throw e;
+        }
         // 没有经过 AgentScope 的直接答复只落 MySQL。保留待提交标记，下轮从完整历史重建 Redis。
-        if (event instanceof KnowledgeFallback) return answer;
+        var confirm = run.diagnostic.child("STATE_CONFIRM","确认短期记忆");
+        if (event instanceof KnowledgeFallback) {
+            run.diagnostic.child("RAG_FALLBACK","纯政策问题直接兜底").end("DEGRADED");
+            confirm.attr("reason","FALLBACK_REBUILD").end("SKIPPED");
+            return answer;
+        }
         try {
             if (lock.isOwner()) {
-                agentRuntime.compactHistory(userId, sessionId, lock);
+                agentRuntime.compactHistory(userId, sessionId, lock, confirm);
                 // 只有数据库提交和裁剪都成功，才把短期记忆标记为可复用。
                 lock.finishStateWrite(dirtyKey(sessionId));
+                confirm.end("SUCCESS");
+            } else {
+                confirm.attr("reason","LOCK_LOST").end("DEGRADED");
             }
         } catch (RuntimeException exception) {
+            confirm.attr("reason","CACHE_REBUILD").end("DEGRADED");
             // 回答已经落库，缓存失败不能推翻它；标记留给下一轮按 MySQL 重建。
             LOGGER.warn("已提交回答，短期记忆将在下轮重建，sessionId={}, turnId={}", sessionId, execution.turnId(), exception);
         }
@@ -372,7 +411,7 @@ public class ConversationServiceImpl implements ConversationService {
      * @param error     流内错误
      * @return {@code error} 事件
      */
-    private StreamChunk failureChunk(String userId, TurnExecution execution, Throwable error) {
+    private StreamChunk failureChunk(String userId, TurnExecution execution, Throwable error, AttemptDiagnostic diagnostic) {
         boolean conflict = error instanceof ConcurrentSessionModificationException
                 || error instanceof SessionBusyException;
         boolean timedOut = error instanceof TimeoutException;
@@ -385,7 +424,10 @@ public class ConversationServiceImpl implements ConversationService {
                 : "生成失败，请稍后重试";
         LOGGER.warn("流式轮次失败，sessionId={}, turnId={}, type={}",
                 execution.sessionId(), execution.turnId(), error.getClass().getSimpleName());
-        abort(userId, execution, false, reason);
+        String code = tokenExceeded ? "TOKEN_LIMIT" : conflict ? "STATE_CONFLICT" : timedOut ? "TIMEOUT"
+                : unavailable ? "LOCK_UNAVAILABLE" : "GENERATION_FAILED";
+        diagnostic.root().child("ERROR","执行异常").attr("reason",code).error(error);
+        abort(userId, execution, false, reason, diagnostic, code);
         // 只回脱敏文案：原始异常可能含模型服务地址或密钥片段。
         // token 超限是确定性的——同一输入重试必然再次超限，因此 retryable=false，
         // 引导用户精简输入或开新会话，而不是盲目重试。
@@ -402,8 +444,9 @@ public class ConversationServiceImpl implements ConversationService {
      * @param sessionId 会话标识
      * @return {@code start} 事件
      */
-    private StreamChunk startChunk(String sessionId) {
-        return new StreamChunk("start", Map.of("sessionId", sessionId));
+    private StreamChunk startChunk(TurnExecution execution, boolean replayed) {
+        return new StreamChunk("start", Map.of("sessionId", execution.sessionId(), "turnId", execution.turnId(),
+                "attemptNo", execution.attemptNo(), "replayed", replayed));
     }
 
     /**
@@ -465,9 +508,9 @@ public class ConversationServiceImpl implements ConversationService {
         List<ConversationMessage> messages = new ArrayList<>(newestFirst.size() * 2);
         for (Turn turn : newestFirst) {
             messages.add(new ConversationMessage(
-                    turn.getTurnId(), "user", turn.getUserMessage(), toInstant(turn.getCreatedAt())));
+                    turn.getTurnId(), turn.getAttemptNo(), "user", turn.getUserMessage(), toInstant(turn.getCreatedAt())));
             messages.add(new ConversationMessage(
-                    turn.getTurnId(), "assistant", turn.getAnswer(), toInstant(turn.getFinishedAt())));
+                    turn.getTurnId(), turn.getAttemptNo(), "assistant", turn.getAnswer(), toInstant(turn.getFinishedAt())));
         }
         return new SessionHistoryResponse(sessionId, messages, nextBeforeTurnId);
     }
@@ -496,10 +539,17 @@ public class ConversationServiceImpl implements ConversationService {
     }
 
     /** 把原文快照限制在摘要覆盖游标之后。摘要正文由推理中间件单独注入。 */
-    private void restoreRecentState(String userId, String sessionId, boolean rebuild, ConversationSummary summary, SessionLock lock) {
-        agentRuntime.restoreState(userId, sessionId, rebuild,
-                () -> loadRecentAgentContext(sessionId, summary.throughTurnId()), lock);
-        agentRuntime.compactHistory(userId, sessionId, lock);
+    private void restoreRecentState(String userId, String sessionId, boolean rebuild, ConversationSummary summary, SessionLock lock, TurnTrace.Node parent) {
+        var restore = parent.child("MEMORY_RESTORE","恢复近期对话").attr("dirty", rebuild);
+        try {
+            agentRuntime.restoreState(userId, sessionId, rebuild,
+                    () -> loadRecentAgentContext(sessionId, summary.throughTurnId()), lock, restore);
+            restore.end("SUCCESS");
+            agentRuntime.compactHistory(userId, sessionId, lock, parent);
+        } catch (RuntimeException e) {
+            restore.error(e);
+            throw e;
+        }
     }
 
     /** 读取最近已完成轮次并转换为 AgentScope 所需的用户、助手上下文消息。 */
@@ -516,15 +566,32 @@ public class ConversationServiceImpl implements ConversationService {
     }
 
     /** 异常收尾不能覆盖原始错误，数据库暂不可用时由孤儿扫描兜底。 */
-    private void abort(String userId, TurnExecution execution, boolean interrupted, String reason) {
+    private void abort(String userId, TurnExecution execution, boolean interrupted, String reason,
+                       AttemptDiagnostic diagnostic, String code) {
         try {
-            turnTransactionService.abort(userId, execution, interrupted, reason);
+            if (turnTransactionService.abort(userId, execution, interrupted, reason)) {
+                diagnostic.confirmed(interrupted ? "INTERRUPTED" : "FAILED", code);
+            }
         } catch (RuntimeException error) {
             LOGGER.warn("结束执行失败，execution={}", execution, error);
         }
     }
 
-    /** 清除 AgentState；Redis 暂时不可用时保留原业务异常。 */
+    /** 先释放会话锁，随后异步保存本次执行的诊断。 */
+    private void release(SessionLock lock, AttemptDiagnostic diagnostic) {
+        var release = diagnostic.root().child("SESSION_UNLOCK","释放会话锁");
+        try {
+            lock.release();
+            release.end("SUCCESS");
+        } catch (RuntimeException error) {
+            release.error(error);
+            throw error;
+        } finally {
+            diagnostic.released();
+        }
+    }
+
+    /** 清除 AgentState，Redis 暂时不可用时保留原业务异常。 */
     private void clearAgentState(String userId, String sessionId) {
         try {
             agentRuntime.clearState(userId, sessionId);

@@ -1,5 +1,6 @@
 package com.ai.agentlearning.agent.delegation;
 
+import com.ai.agentlearning.observability.TurnTrace;
 import static com.ai.agentlearning.agent.delegation.AgentStatus.*;
 
 import com.ai.agentlearning.agent.sub.Domain;
@@ -40,9 +41,15 @@ final class DelegatedQuery implements AgentTool {
 
     @Override public Mono<ToolResultBlock> callAsync(ToolCallParam param) {
         return Mono.defer(() -> {
+            var node = TurnTrace.from(param.getRuntimeContext()).child("TOOL",getName());
+            var gate = node.child("VALIDATION","参数与编号来源核验");
             // 一个委派代表一个查询目标。多个独立目标由 Manager 分开委派，避免后一个结果覆盖前一个。
             // 子 Toolkit 显式串行，先完成的有效操作只读一次，即使模型重复请求也不会重放 MCP。
-            if (result.get() != null) return Mono.just(ToolResultBlock.error("该任务已有结果，请结束本次查询"));
+            if (result.get() != null) {
+                gate.attr("reason","ALREADY_QUERIED").end("REJECTED");
+                node.end("REJECTED");
+                return Mono.just(ToolResultBlock.error("该任务已有结果，请结束本次查询"));
+            }
             // 透传已声明的业务入参，避免把分页、筛选等参数丢掉。身份和追踪字段由签名层管理，
             // 不在模型可见 Schema 里。未知字段直接拒绝，不能静默忽略筛选条件后扩大查询范围。
             Map<String, Object> args = param.getInput() == null ? Map.of() : param.getInput();
@@ -51,6 +58,8 @@ final class DelegatedQuery implements AgentTool {
             if (!fields.keySet().containsAll(args.keySet())
                     || (schema.get("required") instanceof List<?> required
                     && required.stream().anyMatch(key -> args.get(key) == null))) {
+                gate.attr("reason","INVALID_ARGUMENTS").end("REJECTED");
+                node.end("REJECTED");
                 return Mono.just(ToolResultBlock.error("请按工具参数定义补充或修正查询条件"));
             }
 
@@ -62,22 +71,27 @@ final class DelegatedQuery implements AgentTool {
                 if (fields.get(entry.getKey()) instanceof Map<?, ?> field
                         && field.get("enum") instanceof List<?> options && options.contains(text)) continue;
                 if (text.isBlank() || text.length() > 80 || !evidence.allows(domain.idField(), text)) {
+                    gate.attr("reason","UNVERIFIED_ID").end("REJECTED");
+                    node.end("NEED_INPUT");
                     result.set(DomainResult.error(NEED_INPUT, "UNVERIFIED_ID"));
                     return Mono.just(ToolResultBlock.text("NEED_INPUT"));
                 }
                 verified.add(text);
             }
+            gate.attr("verified",verified.size()).end("SUCCESS");
             var context = param.getRuntimeContext();
             log.info("工具调用 turnId={} taskId={} tool={}", context.get("turnId"), context.get("taskId"), getName());
             return signed.callAsync(ToolCallParam.builder(param).input(args).build())
+                    .contextWrite(c -> c.put(TurnTrace.Node.class,node))
                     .map(block -> DomainResult.read(domain, verified, block))
                     .switchIfEmpty(Mono.just(DomainResult.error(UNAVAILABLE, "MCP_EMPTY")))
                     .onErrorReturn(TimeoutException.class, DomainResult.error(TIMEOUT, "MCP_TIMEOUT"))
                     .onErrorReturn(DomainResult.error(UNAVAILABLE, "MCP_UNAVAILABLE"))
                     .map(fact -> {
+                        node.attr("reason",fact.errorCode()).end(fact.status().name());
                         result.set(fact);
                         return ToolResultBlock.text(fact.data() == null ? fact.status().name() : fact.data().toString());
-                    });
+                    }).doOnCancel(() -> node.end("CANCELLED"));
         });
     }
 }

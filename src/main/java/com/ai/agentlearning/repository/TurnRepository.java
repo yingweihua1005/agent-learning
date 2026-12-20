@@ -85,7 +85,7 @@ public class TurnRepository extends BaseRepository<Turn> {
     /** 扫描只读候选，逐行在会话事务中校验版本，避免回收刚重试的轮次。 */
     public List<Turn> expiredAttempts(LocalDateTime before) {
         return turnMapper.selectList(new LambdaQueryWrapper<Turn>()
-                .select(Turn::getUserId, Turn::getTurnId, Turn::getSessionId, Turn::getAttemptNo)
+                .select(Turn::getUserId, Turn::getTurnId, Turn::getSessionId, Turn::getAttemptNo, Turn::getAttemptStartedAt)
                 .eq(Turn::getStatus, "RUNNING").lt(Turn::getAttemptStartedAt, before)
                 .orderByAsc(Turn::getAttemptStartedAt, Turn::getId).last("LIMIT 100"));
     }
@@ -135,7 +135,7 @@ public class TurnRepository extends BaseRepository<Turn> {
     /** 分页查询已完成轮次；游标按数据库自增主键向更早记录移动。 */
     public List<Turn> findHistoryPage(String sessionId, Long beforeTurnId, int limit) {
         LambdaQueryWrapper<Turn> query = new LambdaQueryWrapper<Turn>()
-                .select(Turn::getId, Turn::getTurnId, Turn::getUserMessage, Turn::getAnswer,
+                .select(Turn::getId, Turn::getTurnId, Turn::getAttemptNo, Turn::getUserMessage, Turn::getAnswer,
                         Turn::getCreatedAt, Turn::getFinishedAt)
                 .eq(Turn::getSessionId, sessionId)
                 .eq(Turn::getStatus, "SUCCEEDED");

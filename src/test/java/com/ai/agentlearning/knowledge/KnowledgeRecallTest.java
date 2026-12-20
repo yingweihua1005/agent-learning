@@ -42,6 +42,18 @@ class KnowledgeRecallTest {
         return ((TextBlock) response.getOutput().getFirst()).getText();
     }
 
+    @Test void reuseIsNotAnotherRequest() {
+        var trace = new com.ai.agentlearning.observability.TurnTrace(100);
+        ctx.put(com.ai.agentlearning.observability.TurnTrace.Node.class,trace.root);
+        var recall = recall((q,u,t)->Mono.just(List.of(doc("内部片段",0.9))),Map.of());
+        recall.prepare(ctx,"保修多久？").block();
+        tool(recall,Map.of("query","保修多久？"));
+        var s = trace.finish("u",new com.ai.agentlearning.entity.TurnExecution("s","T1",1),"SUCCEEDED",null);
+        assertEquals(2,s.count("RAG_SEARCH"));
+        assertEquals(1,s.count("RAG_FILTER"));
+        assertEquals(1,s.nodes().stream().filter(n->n.attributes().containsKey("reusedFrom")).count());
+    }
+
     @Test void bothLayersShareOnlyThisTurnsResultsAndQuota() {
         var recall = recall((query, user, turn) -> {
             calls.incrementAndGet();

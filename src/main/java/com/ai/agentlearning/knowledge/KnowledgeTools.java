@@ -1,5 +1,6 @@
 package com.ai.agentlearning.knowledge;
 
+import com.ai.agentlearning.observability.TurnTrace;
 import com.ai.agentlearning.memory.MemoryRun;
 import io.agentscope.core.message.ToolResultBlock;
 import io.agentscope.core.tool.AgentTool;
@@ -30,6 +31,7 @@ public record KnowledgeTools(KnowledgeRecall recall) implements AgentTool {
         var input = param.getInput();
         if (input.size() != 1 || !(input.get("query") instanceof String query)
                 || query.isBlank() || query.length() > 600) {
+            TurnTrace.from(context).child("RAG_SEARCH","知识工具补查").attr("reason","INVALID_ARGUMENTS").end("REJECTED");
             return Mono.just(ToolResultBlock.text(KnowledgeResult.INVALID.name()));
         }
         return recall.search(context, query).map(result -> ToolResultBlock.text(result.name()));

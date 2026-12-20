@@ -1,6 +1,6 @@
 # AgentScope Java 2 · 多智能体协作与编排
 
-当前分支 `feature/rag-integration` 从 `feature/multi-agent` 的 `a24fc6e` 接入两层 RAG 检索。主助手统一管理用户会话，订单与工单两个子 Agent 各自运行 ReAct 循环。单 Agent 版本保留在 `feature/mcp-client-integration`。
+本项目在两层 RAG 检索基础上提供[监控面板与单轮诊断](#监控面板与单轮诊断)。主助手统一管理用户会话，订单与工单两个子 Agent 各自运行 ReAct 循环。单 Agent 版本保留在 `feature/mcp-client-integration`。
 
 **团队走读**　[Manager Pattern 调用链、配置、断点与验收](docs/manager-pattern.md) · [主 Agent 入口](src/main/java/com/ai/agentlearning/agent/main/MainAgentConfiguration.java) · [子 Agent 装配](src/main/java/com/ai/agentlearning/agent/sub/DomainAgentFactory.java)
 
@@ -17,6 +17,39 @@ MySQL 的 `turn` 表按轮保存问答，Redis 缓存近期原文。较早的成
 - 首次提问时后端生成 `sessionId`，后续轮次复用
 
 Java 包名为 `com.ai.agentlearning`。工程按 `controller`、`service`/`service.impl`、`repository`、`mapper`、`entity`、`dto` 分层；AgentScope 运行封装放在 `agent`，Spring 和 MyBatis-Plus 装配放在 `config`。
+
+## 监控面板与单轮诊断
+
+准备好[数据库、Redis 和模型](#配置并启动)后，单人本机调试可执行下面的命令。这个配置会开启诊断并默认绑定 `127.0.0.1`，请勿将共享账号模式对外开放。
+
+```bash
+set -a
+source .env
+set +a
+mvn spring-boot:run -Dspring-boot.run.profiles=monitor-local
+```
+
+从聊天页右上角进入[监控面板](http://127.0.0.1:8080/monitor.html)，也可在新回答或历史回答旁点“查看诊断”定位原始执行。开启后发送一条问题即可看到第一条记录。推荐从以下三个角度排查问题。
+
+- **慢在哪里**　切换时间范围及执行、耗时、Token 趋势。单轮瀑布图按实际起止时间排列，展开节点可查看上级、开始偏移和耗时。并行模型调用分别显示合并重叠后的耗时与累计耗时。首段正文指服务端产生第一个非空 SSE 正文分片，未产生分片时留空。
+- **为什么没有给出明确答复**　筛选失败、中断或完成但有降级的执行。查看知识检索策略、平台决策、候选数和接纳数，再看子任务结果、参数校验与授权。组件调用量按模型请求、委派尝试、实际 RAG HTTP 请求和远程 MCP 调用统计。命中本轮检索复用或在本地拒绝工具调用不会增加远程调用数。
+- **消耗了多少 Token**　查看各次模型请求的输入、输出、缓存和推理用量。总量为已上报的输入加输出，缓存和推理用量不重复累加。用量缺失会显示上报覆盖数，本地输入预算估算值单独展示。
+
+**统计范围**　运行概览统计当前账号在所选时间内开始且已保存终态的执行，状态和 Agent 筛选仅作用于最近记录。完成率为已成功提交回答的执行数除以总执行数，包含知识兜底。P95 排除缺失耗时的回收记录。每个 `turnId + attemptNo` 对应一次执行，失败重试分开记录，已成功的回放沿用原记录。SSE 的 `start` 事件包含 `sessionId`、`turnId`、`attemptNo` 和 `replayed`。准入前拒绝的请求没有执行记录。
+
+**权限和保留**　默认关闭。多人部署请配置已有的 `AGENT_MEMORY_ACCOUNTS` 认证并设置 `AGENT_DIAGNOSTICS_ENABLED=true`，无需用户开启长期记忆。未配置账号时，只有显式允许共享用户 `AGENT_DIAGNOSTICS_ALLOW_SHARED_USER=true` 才会采集和开放读取。诊断表不复制问题、答案、记忆正文、检索原文或工具参数。问题预览在查询时从本人的 `turn` 取前 64 个字符并遮盖常见编号、网址等，仍可能含有个人信息。会话删除时级联清除诊断。默认保留 14 天，启用时每小时分批清理，可用 `AGENT_DIAGNOSTICS_RETENTION_DAYS` 调整。
+
+**写入和读取**　终态确认并释放会话锁后，快照通过有界队列异步保存。写入故障或队列满时，问答结果保持不变，`agent.diagnostic.dropped` 计数增加。进程异常退出可能丢失未写入的诊断。默认每次最多 300 个节点，可通过 `AGENT_DIAGNOSTICS_MAX_NODES` 调整到 10–500。截断或用量不全时标注 `PARTIAL`，后台回收的中断只保留终态并标注 `RECOVERED`。
+
+| GET 路径 | 用途 |
+| --- | --- |
+| `/api/diagnostics/access` | 当前账号能否查看 |
+| `/api/diagnostics/overview?hours=24` | 运行指标、24 段趋势和 Agent 列表 |
+| `/api/diagnostics/recent` | 支持 `hours`、`status`、`agent`、`sessionId`，用上一页最后的 `id` 作为 `before`，`limit` 默认 20、最大 100 |
+| `/api/diagnostics/turns/{turnId}` | 同一轮的全部已保存尝试，按尝试次数倒序 |
+| `/api/diagnostics/executions/{executionId}` | 单次执行摘要与节点树 |
+
+**本地验证**　先执行 `mvn package`，再运行 `python3 -B scripts/verify_diagnostics.py`。需要 PATH 中的 MySQL 8 服务端和客户端、Redis、JDK 21 与 Python 3。脚本在本机回环地址启动独立临时实例，模型与知识服务使用测试响应。已安装 Python Playwright 和 Chrome 时，加 `--browser` 可同时检查桌面和手机布局，截图写入 `target/monitor-desktop.png` 和 `target/monitor-mobile.png`。
 
 ## RAG 知识搜索
 
@@ -116,7 +149,7 @@ GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, INDEX, REFERENCES, DROP, CR
 
 ### 轮次升级与发布
 
-空库启动时 Flyway 自动初始化到 V9。已有 V8 启动时自动增加长期记忆表和轮次授权快照，历史问答不补录。已有 V5 数据库需要先离线迁移，应用启动不会直接删除旧请求表。V1 至 V4 的实例请先使用旧版应用升级至 V5。请让迁移账号持有上面的建表、临时表、索引及删表权限，运行账号仅授予所需读写权限。
+空库启动时 Flyway 自动初始化到 V10。V9 升到 V10 会新增 `turn_diagnostic` 表，不回填历史执行。已有 V8 启动时自动增加长期记忆表和轮次授权快照，历史问答不补录。已有 V5 数据库需要先离线迁移，应用启动不会直接删除旧请求表。V1 至 V4 的实例请先使用旧版应用升级至 V5。请让迁移账号持有上面的建表、临时表、索引及删表权限，运行账号仅授予所需读写权限。
 
 1. 停止写入，排空运行中的提问，停止全部旧实例和定时任务。备份整个库并验证恢复，记录会话数、历史轮次数、绑定数和摘要游标。评估 MySQL DDL 锁表时间和回填容量。
 2. 在项目根目录使用 JDK 21 执行下列命令。先通过部署环境设置 AGENT_DB_URL（完整 JDBC URL）、AGENT_DB_USERNAME、AGENT_DB_PASSWORD。工具只接受明确的目标版本。先在恢复库演练。

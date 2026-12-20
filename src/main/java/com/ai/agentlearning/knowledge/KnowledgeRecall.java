@@ -1,5 +1,6 @@
 package com.ai.agentlearning.knowledge;
 
+import com.ai.agentlearning.observability.TurnTrace;
 import com.ai.agentlearning.config.KnowledgeProperties;
 import com.ai.agentlearning.token.TokenCounter;
 import io.agentscope.core.agent.RuntimeContext;
@@ -25,7 +26,11 @@ public final class KnowledgeRecall {
 
     public Mono<KnowledgeRun> prepare(RuntimeContext context, String question) {
         var policy = settings.enabled() ? KnowledgePolicy.resolve(question, settings.policy())
-                : new KnowledgePolicy(KnowledgeMode.SKIP, false);
+                : new KnowledgePolicy(KnowledgeMode.SKIP, false,"FEATURE_DISABLED");
+        TurnTrace.from(context).child("RAG_POLICY","知识检索策略").attr("mode",policy.mode())
+                .attr("reason",policy.reason()).attr("policyOnly",policy.policyOnly())
+                .attr("toolEnabled",settings.enabled() && settings.tool().enabled() && policy.mode()!=KnowledgeMode.SKIP)
+                .end(policy.mode()==KnowledgeMode.SKIP ? "SKIPPED" : "SUCCESS");
         var run = new KnowledgeRun(policy);
         if (!settings.enabled()) return Mono.just(run);
         context.put(KnowledgeRun.class, run);
@@ -48,15 +53,19 @@ public final class KnowledgeRecall {
         if (user == null || user.isBlank() || turn == null || turn.isBlank()) return Mono.just(KnowledgeResult.INVALID);
         String normalized = BUSINESS_ID.matcher(query).replaceAll("$1 ").strip().replaceAll("(?U)\\s+", " ");
         if (normalized.isBlank()) return Mono.just(KnowledgeResult.INVALID);
-        return run.once(normalized, settings.maxSearchesPerTurn(), () ->
+        var node = TurnTrace.from(context).child("RAG_SEARCH", "tool".equals(source) ? "知识工具补查" : "前置知识检索")
+                .attr("source",source);
+        return run.once(normalized, settings.maxSearchesPerTurn(),node, () ->
                 Mono.defer(() -> client.search(normalized, user, turn))
+                        .contextWrite(c -> c.put(TurnTrace.Node.class,node))
                         .timeout(settings.timeout())
-                        .map(rows -> run.add(rows, settings, tokens))
+                        .map(rows -> run.add(rows, settings, tokens,node))
                         .defaultIfEmpty(KnowledgeResult.UNAVAILABLE)
                         .onErrorReturn(TimeoutException.class, KnowledgeResult.TIMEOUT)
                         .onErrorReturn(HttpTimeoutException.class, KnowledgeResult.TIMEOUT)
                         .onErrorReturn(KnowledgeResult.UNAVAILABLE)
                         .doOnNext(status -> metrics.counter("agent.knowledge.search", "source", source,
-                                "status", status.name()).increment()));
+                                "status", status.name()).increment()))
+                .doOnNext(result -> node.end(result.name())).doFinally(node::terminal);
     }
 }

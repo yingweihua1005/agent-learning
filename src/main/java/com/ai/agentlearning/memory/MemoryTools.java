@@ -1,5 +1,6 @@
 package com.ai.agentlearning.memory;
 
+import com.ai.agentlearning.observability.TurnTrace;
 import io.agentscope.core.agent.RuntimeContext;
 import io.agentscope.core.tool.Tool;
 import io.agentscope.core.tool.ToolParam;
@@ -14,13 +15,21 @@ public class MemoryTools {
                        @ToolParam(name="evidence",description="包含该值的本轮原文完整短句") String evidence,
                        RuntimeContext context) {
         MemoryRun run = context.get(MemoryRun.KEY);
-        if (run == null || run.epoch == 0) return "未开启记忆";
+        var save = TurnTrace.from(context).child("MEMORY_SAVE","记忆候选");
+        if (run == null || run.epoch == 0) {
+            save.end("SKIPPED");
+            return "未开启记忆";
+        }
         synchronized (run.pending) {
             run.usedTool = true;
             var candidate = new MemoryPolicy.Candidate(key,value,evidence);
-            if (!MemoryPolicy.accepts(run.question,candidate,false)) return "未通过校验，请勿重试";
+            if (!MemoryPolicy.accepts(run.question,candidate,false)) {
+                save.end("REJECTED");
+                return "未通过校验，请勿重试";
+            }
             // 收集候选记忆放 pending 中，此时并不写入，等待回答成功后统一写入
             run.pending.put(key,candidate);
+            save.attr("pending",run.pending.size()).end("SUCCESS");
             return "已收集候选，回答成功后才提交，不能确认已保存";
         }
     }

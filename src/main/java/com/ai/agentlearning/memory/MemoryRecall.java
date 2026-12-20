@@ -15,23 +15,32 @@ public class MemoryRecall {
     private final MeterRegistry metrics;
 
     public void prepare(MemoryRun run) {
-        if (!run.user.startsWith("ltm-")) return;
+        var node = run.diagnostic.child("MEMORY_RECALL","长期记忆召回");
+        if (!run.user.startsWith("ltm-")) {
+            node.attr("reason","NO_ACCOUNT").end("SKIPPED");
+            return;
+        }
         var timer=io.micrometer.core.instrument.Timer.start(metrics);
         try {
             var s=store.settings(run.user,false);
             if (!s.enabled() || db.queryForObject("""
                 SELECT COUNT(*) FROM turn WHERE user_id=? AND turn_id=? AND attempt_no=?
                 AND memory_epoch=? AND status='RUNNING'
-                """,Integer.class,run.user,run.turn,run.attempt,s.epoch())!=1) return;
+                """,Integer.class,run.user,run.turn,run.attempt,s.epoch())!=1) {
+                node.attr("reason","NO_CONSENT").end("SKIPPED");
+                return;
+            }
             var facts=new ArrayList<>(db.queryForList("""
                 SELECT CONCAT(memory_key,'=',value_text) FROM agent_memory_item
                 WHERE user_id=? AND state='ACTIVE' AND (expires_at IS NULL OR expires_at>NOW())
                 ORDER BY memory_key DESC LIMIT 12
                 """,String.class,run.user));
+            node.attr("profile",facts.size());
             if (run.question.length()<=600 && run.question.matches("(?s).*(上次|过去|曾经|之前|还记得|以前|那次|历史|接着|前天|昨天|上周|上个月|又|继续).*")) {
                 List<Long> ids=List.of();
-                try { ids=remote.search(run.user,run.question); }
-                catch (Exception e) { metrics.counter("ltm.search.degraded").increment(); }
+                var search=node.child("MEMORY_SEARCH","历史事件检索");
+                try { ids=remote.search(run.user,run.question); search.attr("hits",ids.size()).end("SUCCESS"); }
+                catch (Exception e) { search.end("DEGRADED"); metrics.counter("ltm.search.degraded").increment(); }
                 int before=facts.size();
                 if (!ids.isEmpty()) {
                     String slots=String.join(",",Collections.nCopies(ids.size(),"?"));
@@ -45,6 +54,7 @@ public class MemoryRecall {
                             .forEach(text->facts.add("历史用户陈述："+text));
                 }
                 if (facts.size()==before) {
+                    node.attr("keywordFallback",true);
                     // 无语义索引或查询降级时只检查最近 50 条，要求连续关键词命中。
                     db.queryForList("""
                         SELECT content FROM agent_memory_episode WHERE user_id=? AND state='ACTIVE'
@@ -55,9 +65,11 @@ public class MemoryRecall {
             }
             run.revision=s.revision();
             run.facts=List.copyOf(facts);
+            node.attr("candidates",facts.size()).end("SUCCESS");
             run.epoch=s.epoch();
             metrics.counter("ltm.recall.candidates").increment(facts.size());
         } catch (RuntimeException e) {
+            node.end("DEGRADED");
             metrics.counter("ltm.recall.degraded").increment();
         } finally { timer.stop(metrics.timer("ltm.recall.duration")); }
     }

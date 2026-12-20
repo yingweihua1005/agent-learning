@@ -1,5 +1,6 @@
 package com.ai.agentlearning.agent;
 
+import com.ai.agentlearning.observability.TurnTrace;
 import com.ai.agentlearning.agent.orchestration.AgentCallBudget;
 import com.ai.agentlearning.agent.orchestration.ManagerProperties;
 import com.ai.agentlearning.knowledge.KnowledgeFallback;
@@ -121,6 +122,7 @@ public class AgentRuntime {
         if (summary != null) {
             context.put(TokenBudgetMiddleware.CONVERSATION_SUMMARY, summary);
         }
+        context.put(TurnTrace.Node.class, run.diagnostic);
         memoryRecall.prepare(run);
         context.put(MemoryRun.KEY, run);
         // 每轮创建一次。两个并行委派共享配额，用户下一轮提问重新计数。
@@ -130,7 +132,12 @@ public class AgentRuntime {
         // 两层仅在本轮主上下文共享知识。前置命中后再启动 ReAct，混合任务即使知识不可用也继续查询。
         return knowledgeRecall.prepare(context, question).flatMapMany(knowledge -> {
             if (knowledge.shouldFallback()) return Flux.just(new KnowledgeFallback(knowledge.prefetch()));
-            return agent.streamEvents(question, context);
+            var main = run.diagnostic.child("AGENT",agent.getName());
+            context.put(TurnTrace.Node.class,main);
+            return Flux.defer(() -> agent.streamEvents(question, context))
+                    .doOnNext(event -> {
+                        if (event instanceof io.agentscope.core.event.AgentResultEvent) main.end("SUCCESS");
+                    }).doOnError(main::error).doFinally(main::terminal);
         });
     }
 
@@ -149,9 +156,10 @@ public class AgentRuntime {
      * @throws ConcurrentSessionModificationException 恢复期间状态被其他写入者改动
      */
     public void restoreState(String userId, String sessionId, boolean rebuild,
-            Supplier<List<AgentContextMessage>> loadHistory, SessionLock lock) {
+            Supplier<List<AgentContextMessage>> loadHistory, SessionLock lock, TurnTrace.Node node) {
         VersionedState<AgentState> cached = agentStateStore.getVersioned(
                 userId, sessionId, AGENT_STATE_NAME, AgentState.class);
+        node.attr("redisHit",cached.isPresent()).attr("source",cached.isPresent() && !rebuild ? "REDIS" : "MYSQL");
         if (cached.isPresent() && !rebuild) {
             // 单例 Agent 的进程内快照可能比 Redis 旧，例如上一轮由其他实例完成。
             agent.clearStateCache(userId, sessionId);
@@ -160,6 +168,7 @@ public class AgentRuntime {
 
         // 正常命中不查 MySQL。上轮失败、取消或进程崩溃时，才按持久化的完整轮次重建。
         List<Msg> context = loadHistory.get().stream().map(this::toAgentMessage).toList();
+        node.attr("messages",context.size());
         AgentState restoredState = AgentState.builder()
                 .userId(userId)
                 .sessionId(sessionId)
@@ -219,9 +228,25 @@ public class AgentRuntime {
      * @throws ConcurrentSessionModificationException 裁剪期间状态被其他写入者改动
      */
     public void compactHistory(String userId, String sessionId, SessionLock lock) {
+        compactHistory(userId,sessionId,lock,TurnTrace.OFF);
+    }
+
+    public void compactHistory(String userId, String sessionId, SessionLock lock, TurnTrace.Node parent) {
+        var node = parent.child("MEMORY_COMPACT","裁剪近期对话");
+        try {
+            compact(userId,sessionId,lock,node);
+            node.end("SUCCESS");
+        } catch (RuntimeException error) {
+            node.error(error);
+            throw error;
+        }
+    }
+
+    private void compact(String userId, String sessionId, SessionLock lock, TurnTrace.Node node) {
         VersionedState<AgentState> versioned = agentStateStore.getVersioned(
                 userId, sessionId, AGENT_STATE_NAME, AgentState.class);
         if (!versioned.isPresent()) {
+            node.attr("reason","MISSING").end("SKIPPED");
             // 状态不存在（已过期或已被清除）：没有可裁剪的内容，交给下一轮的恢复逻辑处理。
             return;
         }
@@ -229,6 +254,7 @@ public class AgentRuntime {
         List<Msg> context = state.contextMutable();
 
         // 上限一：消息条数。超出的条数记为需要丢弃的消息数。
+        node.attr("before",context.size()).attr("after",context.size());
         int excessByCount = Math.max(0, context.size() - memoryProperties.maxHistoryMessages());
         // 上限二：token。预算关闭时按 0 处理，等价于只保留消息数约束，便于灰度对照。
         int excessByTokens = 0;
@@ -237,6 +263,7 @@ public class AgentRuntime {
         }
         // 两个约束取更严格者（丢弃更多消息的那个）。都没超则直接返回。
         int toDrop = Math.max(excessByCount, excessByTokens);
+        node.attr("overCount",excessByCount).attr("overBudget",excessByTokens);
         if (toDrop <= 0) {
             return;
         }
@@ -246,6 +273,7 @@ public class AgentRuntime {
         boolean dropAll = excessByTokens >= context.size() && isCompleteHistory(context);
         int newStart = dropAll ? context.size() : firstUserAtOrAfter(context, toDrop);
         if (!dropAll && (newStart <= 0 || newStart >= context.size())) {
+            node.attr("reason","NO_SAFE_BOUNDARY").end("DEGRADED");
             // 放弃裁剪不能静默：一旦静默，用户只会看到「每轮都被准入拒绝」而运维侧零信号。
             // 两种放弃原因必须分开计数与告警，处置方式完全不同，不能混成一个指标。
             if (toDrop >= context.size()) {
@@ -274,6 +302,7 @@ public class AgentRuntime {
         }
         agent.clearStateCache(userId, sessionId);
         // 只有真正写回成功才计数：CAS 失败会抛异常，不会走到这里。
+        node.attr("after",context.size()).attr("removed",newStart);
         trimmedCounter.increment();
         LOGGER.debug("短期记忆裁剪完成，userId={}, sessionId={}, dropped={}, remaining={}",
                 userId, sessionId, newStart, context.size());

@@ -40,6 +40,12 @@
 
         h1 { margin: 0; font-size: clamp(27px, 5vw, 38px); letter-spacing: -.04em; }
 
+        .page-title { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px; }
+        .monitor-link { display:inline-flex; align-items:center; gap:7px; text-decoration:none; color:var(--blue-dark);
+            font-size:14px; font-weight:650; background:white; padding:10px 14px; border:1px solid #c9d8ff; border-radius:10px; }
+        .monitor-link:hover { background:#edf3ff; }
+        .diagnostic-link { margin-left:12px; color:var(--blue-dark); text-decoration:none; }
+        .diagnostic-link:hover { text-decoration:underline; }
         .intro { margin: 10px 0 22px; color: var(--muted); line-height: 1.7; }
 
         .workspace {
@@ -224,7 +230,13 @@
 <body>
 <main class="page">
     <p class="eyebrow">AgentScope Java 2 · 多轮对话</p>
-    <h1>和 Agent 聊一聊</h1>
+    <div class="page-title">
+        <h1>和 Agent 聊一聊</h1>
+        <a class="monitor-link" href="/monitor.html" target="_blank" rel="noopener">
+            <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M2 12h5l3-9 4 18 3-9h5"/></svg>
+            监控面板
+        </a>
+    </div>
     <p class="intro">同一个会话中的问题会共享对话上下文。开启长期记忆后，新会话也能使用已保存的偏好和相关经历。</p>
 
     <section class="workspace" aria-label="对话工作区">
@@ -281,6 +293,8 @@
         const $sessionList = $("#session-list");
         const $sessionId = $("#session-id");
         const $newChat = $("#new-chat-button");
+        const diagnostics = fetch("/api/diagnostics/access").then(r => r.ok && r.json())
+            .then(result => Boolean(result.enabled)).catch(() => false);
         let currentSessionId = null;
         let historyCursor = null;
         // 当前正在进行的流式请求；切换或新建会话时用它中断，避免旧流继续往已清空的历史里写内容。
@@ -428,7 +442,7 @@
                         });
                     } else {
                         messages.forEach(function (message) {
-                            addMessage(message.role, message.role === "user" ? "你" : "Agent", message.content);
+                            $history.append(renderMessage(message));
                         });
                     }
                 }
@@ -485,7 +499,22 @@
             const $message = $("<article>", { class: "chat-message " + message.role });
             $message.append($("<p>", { class: "message-label", text: messageLabel }));
             $message.append($("<div>", { class: "message-content", text: message.content }));
+            if (message.role === "assistant") linkDiagnostic($message, message.turnId, message.attemptNo);
             return $message;
+        }
+
+        function linkDiagnostic($article, turnId, attemptNo) {
+            if (!turnId) return;
+            diagnostics.then(enabled => {
+                if (!enabled) return;
+                const params = new URLSearchParams({ turn: turnId });
+                if (attemptNo) params.set("attempt", attemptNo);
+                $article.find(".diagnostic-link").remove();
+                $article.find(".message-label").append($("<a>", {
+                    class: "diagnostic-link", text: "查看诊断", target: "_blank", rel: "noopener",
+                    href: "/monitor.html?" + params
+                }));
+            });
         }
 
         $form.on("submit", async function (event) {
@@ -562,6 +591,7 @@
                         if (sse.event === "start") {
                             // 首帧带回服务端确定的 sessionId，后续轮次必须带着它才能续上上下文。
                             currentSessionId = data.sessionId;
+                            attempt.trace = data;
                             sessionStorage.setItem("agent-learning.sessionId", currentSessionId);
                             $sessionId.text("会话 " + currentSessionId.slice(0, 8));
                             $reply.removeClass("pending").text("");
@@ -607,6 +637,7 @@
             } finally {
                 // 切换会话后，旧流不能再修改新窗口的输入控件或忙碌状态。
                 if (activeStream === controller) {
+                    if (attempt.trace) linkDiagnostic($reply.closest("article"), attempt.trace.turnId, attempt.trace.attemptNo);
                     activeStream = null;
                     setBusy(false);
                     $question.trigger("focus");

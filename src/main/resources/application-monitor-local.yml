@@ -1,0 +1,7 @@
+# 仅供单人在本机查看共享账号的诊断记录。
+server:
+  address: 127.0.0.1
+agent:
+  diagnostics:
+    enabled: true
+    allow-shared-user: true

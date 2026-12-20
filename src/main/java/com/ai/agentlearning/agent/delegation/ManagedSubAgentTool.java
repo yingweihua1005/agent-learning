@@ -1,5 +1,6 @@
 package com.ai.agentlearning.agent.delegation;
 
+import com.ai.agentlearning.observability.TurnTrace;
 import static com.ai.agentlearning.agent.delegation.AgentStatus.*;
 
 import com.ai.agentlearning.agent.orchestration.AgentCallBudget;
@@ -62,29 +63,33 @@ public final class ManagedSubAgentTool implements AgentTool {
             var parent = call.getRuntimeContext();
             //taskId 是主 Agent 每次向子 Agent 委派任务时生成的唯一任务编号，主要用于子任务的上下文隔离和调用链路追踪。每次执行委派都会生成一个新的 taskId，即使调用的是同一个子 Agent。
             String taskId = UUID.randomUUID().toString();
+            var node = TurnTrace.from(parent).child("DELEGATION",getName()).attr("taskId",taskId)
+                    .attr("timeoutMs",timeout.toMillis());
             AgentCallBudget budget = parent == null ? null : parent.get(AgentCallBudget.KEY);
             MemoryRun run = parent == null ? null : parent.get(MemoryRun.KEY);
             if (budget == null || run == null || run.turn == null || parent.getAgentState() == null
                     || !run.user.equals(parent.getUserId())) {
-                return rejected(taskId, DENIED, "NO_TRUSTED_CONTEXT");
+                return rejected(node,taskId, DENIED, "NO_TRUSTED_CONTEXT");
             }
             run.usedTool = true;
             if (call.getInput().size() != 1 || !(call.getInput().get("message") instanceof String text)
                     || text.isBlank() || text.length() > 2000) {
-                return rejected(taskId, FAILED, "INVALID_ARGUMENTS");
+                return rejected(node,taskId, FAILED, "INVALID_ARGUMENTS");
             }
             var task = new AgentRequest(taskId, run.user, parent.getSessionId(), run.turn, getName(),
                     text.strip(), Instant.now().plus(timeout));
             var evidence = QueryEvidence.from(parent.getAgentState().getContext());
-            String denied = budget.acquire(getName(), task.message());
-            if (denied != null) return rejected(taskId, FAILED, denied);
+            var gate = node.child("TASK_BUDGET","委派预算");
+            String denied = budget.acquire(getName(),task.message(),gate);
+            gate.attr("reason",denied).end(denied == null ? "SUCCESS" : "REJECTED");
+            if (denied != null) return rejected(node,taskId, FAILED, denied);
 
             long start = System.nanoTime();
             String callId = call.getToolUseBlock() == null ? null : call.getToolUseBlock().getId();
             if (callId != null && !callId.matches("[a-zA-Z0-9_-]{1,128}")) callId = "invalid";
             log.info("开始委派 turnId={} taskId={} agent={} toolCallId={}", task.turnId(), taskId, getName(), callId);
             // using 的 eager 清理在下游拿到结果前释放名额，错误、取消时同样归还，避免串行下一步误判并发超限。
-            return Mono.using(() -> budget, limit -> Mono.defer(() -> invoke(task, limit, evidence))
+            return Mono.using(() -> budget, limit -> Mono.defer(() -> invoke(task, limit, evidence, node))
                             .timeout(Duration.between(Instant.now(), task.deadline()), Mono.just(DomainResult.error(TIMEOUT, "TASK_TIMEOUT")))
                             .onErrorResume(e -> {
                                 log.warn("子任务异常 turnId={} taskId={} agent={} type={}",
@@ -92,6 +97,7 @@ public final class ManagedSubAgentTool implements AgentTool {
                                 return Mono.just(DomainResult.error(FAILED, "CHILD_ERROR"));
                             })
                             .map(result -> {
+                                node.attr("reason",result.errorCode()).end(result.status().name());
                                 long elapsed = System.nanoTime() - start;
                                 metrics.timer("agent.delegation.duration", "agent", getName(),
                                         "status", result.status().name()).record(elapsed, TimeUnit.NANOSECONDS);
@@ -100,15 +106,16 @@ public final class ManagedSubAgentTool implements AgentTool {
                                 String hint = result.status() == NEED_INPUT ? domain.followUp() : null;
                                 return new AgentResponse(taskId, getName(), result.status(), hint,
                                         result.data(), result.errorCode()).asToolResult();
-                            }), AgentCallBudget::release);
+                            }), AgentCallBudget::release).doOnError(node::error).doOnCancel(() -> node.end("CANCELLED"));
         });
     }
 
-    private Mono<ToolResultBlock> rejected(String taskId, AgentStatus status, String code) {
+    private Mono<ToolResultBlock> rejected(TurnTrace.Node node,String taskId, AgentStatus status, String code) {
+        node.attr("reason",code).end("REJECTED");
         return Mono.just(new AgentResponse(taskId, getName(), status, null, null, code).asToolResult());
     }
 
-    private Mono<DomainResult> invoke(AgentRequest task, AgentCallBudget budget, QueryEvidence evidence) {
+    private Mono<DomainResult> invoke(AgentRequest task, AgentCallBudget budget, QueryEvidence evidence, TurnTrace.Node node) {
         if (tools.isEmpty()) return Mono.just(DomainResult.error(UNAVAILABLE, "NO_DOMAIN_TOOLS"));
         // 主助手的两次委派可并发，各分支使用各自服务提供的查询工具。身份签名仍走已有 IdentityGuardedTool。
         var result = new AtomicReference<DomainResult>();
@@ -116,10 +123,12 @@ public final class ManagedSubAgentTool implements AgentTool {
         tools.forEach(tool -> toolkit.registerAgentTool(new DelegatedQuery(tool, domain, evidence, result)));
 
         // 不复制父上下文。只传认证身份、追踪号和共享预算，既不注入主记忆，也不共享 Redis 历史。
+        var branch = node.child("AGENT",getName()).attr("taskId",task.taskId());
         var childContext = RuntimeContext.builder().userId(task.userId()).sessionId(task.taskId())
                 .put("turnId", task.turnId()).put("taskId", task.taskId()).put(AgentCallBudget.KEY, budget).build();
 
       // 真正创建子 Agent 实例
+        childContext.put(TurnTrace.Node.class,branch);
         var child = factory.create(domain, toolkit);
 
         // 用 call 消费子 Agent 的完整推理循环，内部增量不进入网页。只有主 Agent 的事件流连接 SSE。
@@ -127,6 +136,11 @@ public final class ManagedSubAgentTool implements AgentTool {
         return child.call(task.message(), childContext)
                 .map(answer -> result.get() == null ? DomainResult.error(NEED_INPUT, "CLARIFY") : result.get())
                 .switchIfEmpty(Mono.just(DomainResult.error(FAILED, "EMPTY_CHILD_RESULT")))
-                .doOnCancel(() -> child.interrupt(childContext));
+                .doOnNext(outcome -> branch.end(outcome.status().name()))
+                .doOnError(branch::error)
+                .doOnCancel(() -> {
+                    branch.end("CANCELLED");
+                    child.interrupt(childContext);
+                });
     }
 }

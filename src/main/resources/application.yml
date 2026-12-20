@@ -22,6 +22,11 @@ mybatis-plus:
     jdbc-type-for-null: 'null'
 
 agent:
+  diagnostics:
+    enabled: ${AGENT_DIAGNOSTICS_ENABLED:false}
+    allow-shared-user: ${AGENT_DIAGNOSTICS_ALLOW_SHARED_USER:false}
+    retention-days: ${AGENT_DIAGNOSTICS_RETENTION_DAYS:14}
+    max-nodes: ${AGENT_DIAGNOSTICS_MAX_NODES:300}
   # 主 Agent 始终使用 Manager Pattern。模型决定委派对象和执行先后，以下为 Java 强制执行的边界。
   manager:
     max-tasks: ${AGENT_MAX_TASKS:6}

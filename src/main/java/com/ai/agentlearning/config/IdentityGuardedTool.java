@@ -1,5 +1,6 @@
 package com.ai.agentlearning.config;
 
+import com.ai.agentlearning.observability.TurnTrace;
 import io.agentscope.core.message.ToolResultBlock;
 import io.agentscope.core.message.ToolResultState;
 import io.agentscope.core.tool.AgentTool;
@@ -49,11 +50,24 @@ final class IdentityGuardedTool implements AgentTool {
     /** 拒绝未绑定身份。即使是公共工具也不能透传模型自填的签名或追踪号。 */
     @Override
     public Mono<ToolResultBlock> callAsync(ToolCallParam param) {
+        return Mono.deferContextual(view -> {
+            var tool = view.getOrDefault(TurnTrace.Node.class,TurnTrace.OFF);
+            if (tool != TurnTrace.OFF) return invoke(param,tool);
+            var direct = TurnTrace.from(param.getRuntimeContext()).child("TOOL",getName());
+            return invoke(param,direct).doOnNext(r -> direct.end(r.getState().name()))
+                    .doOnError(direct::error).doFinally(direct::terminal);
+        });
+    }
+
+    private Mono<ToolResultBlock> invoke(ToolCallParam param, TurnTrace.Node tool) {
         var context = param.getRuntimeContext();
+        var auth = tool.child("MCP_AUTH","工具身份授权").attr("client",client.id());
         String token = guarded && context != null ? McpCallerToken.forSubject(context.getUserId(), client) : null;
         if (guarded && token == null) {
+            auth.end("DENIED");
             return Mono.just(ToolResultBlock.text("当前账号未获此工具的访问授权").withState(ToolResultState.DENIED));
         }
+        auth.end(guarded ? "SUCCESS" : "SKIPPED");
         var input = new LinkedHashMap<>(param.getInput() == null ? Map.<String, Object>of() : param.getInput());
         input.keySet().removeAll(MANAGED);
         if (traced && context != null && context.get("turnId") instanceof String turn && !turn.isBlank()) {
@@ -61,6 +75,7 @@ final class IdentityGuardedTool implements AgentTool {
         }
         // Reactor Context 只属于本次订阅。签名不进模型消息、共享字段或 SDK 的输入调试日志。
         return delegate.callAsync(ToolCallParam.builder(param).input(input).build())
+                .contextWrite(ctx -> ctx.put(TurnTrace.Node.class,tool))
                 .contextWrite(ctx -> token == null ? ctx.delete(TOKEN_KEY) : ctx.put(TOKEN_KEY, token));
     }
 

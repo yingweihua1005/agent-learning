@@ -88,7 +88,7 @@ public class TurnTransactionServiceImpl implements TurnTransactionService {
                 throw new RequestConflictException("该请求已绑定其他会话");
             }
             if ("SUCCEEDED".equals(row.getStatus())) {
-                return new Admission(null, row.getAnswer());
+                return new Admission(TurnExecution.of(row), row.getAnswer());
             }
             if ("LEGACY_BOUND".equals(row.getStatus())) {
                 if (!turns.removeLegacy(row.getId())) {

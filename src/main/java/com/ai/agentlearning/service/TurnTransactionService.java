@@ -12,9 +12,7 @@ public interface TurnTransactionService {
     /** 事务内若发现先前实例已经完成，直接返回答案，调用方释放租约。 */
     record Admission(TurnExecution execution, String answer) {
         public Admission {
-            if ((execution == null) == (answer == null)) {
-                throw new IllegalArgumentException("只能选择新执行或已完成答案");
-            }
+            java.util.Objects.requireNonNull(execution, "执行和回放都需要原始轮次凭证");
         }
     }
 

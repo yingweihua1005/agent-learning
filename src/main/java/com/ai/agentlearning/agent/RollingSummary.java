@@ -1,5 +1,6 @@
 package com.ai.agentlearning.agent;
 
+import com.ai.agentlearning.observability.TurnTrace;
 import com.ai.agentlearning.concurrency.SessionLock;
 import com.ai.agentlearning.config.MemoryProperties;
 import com.ai.agentlearning.config.RollingSummaryProperties;
@@ -92,35 +93,54 @@ public class RollingSummary {
      */
     public Mono<ConversationSummary> refresh(String userId, TurnExecution execution,
             ConversationSummary existing, SessionLock lock) {
+        return Mono.deferContextual(ctx -> {
+            var node = TurnTrace.from(ctx).child("SUMMARY","更新滚动摘要");
+            return refresh(userId,execution,existing,lock,node)
+                    .doOnNext(value -> node.end(value.throughTurnId() != existing.throughTurnId() ? "SUCCESS" : "SKIPPED"))
+                    .doOnError(node::error).doFinally(node::terminal);
+        });
+    }
+
+    private Mono<ConversationSummary> refresh(String userId, TurnExecution execution,
+            ConversationSummary existing, SessionLock lock, TurnTrace.Node node) {
         String sessionId = execution.sessionId();
         // 开关关闭或处于失败冷却期：直接沿用旧检查点，不产生任何模型调用。
         if (!settings.enabled() || (existing.retryAt() != null && existing.retryAt().isAfter(LocalDateTime.now()))) {
+            node.attr("reason",settings.enabled() ? "COOLDOWN" : "DISABLED");
             return Mono.just(existing);
         }
+        node.attr("reason","NO_CANDIDATE");
         return Mono.fromCallable(() -> plan(sessionId, existing))
                 .subscribeOn(Schedulers.boundedElastic())
                 .flatMap(batch -> {
                     if (!lock.isOwner()) {
                         return Mono.just(existing);
                     }
-                    return Mono.defer(() -> summarize(batch))
+                    node.attr("reason","KEEP_PREVIOUS").attr("sourceTokens",batch.sourceTokens());
+                    var modelNode = node.child("MODEL","摘要模型").attr("model",model.getModelName());
+                    return Mono.defer(() -> summarize(batch,modelNode))
+                            .doOnNext(text -> modelNode.end("SUCCESS"))
+                            .doOnError(modelNode::error).doFinally(modelNode::terminal)
                             .publishOn(Schedulers.boundedElastic())
                             .map(text -> {
                                 ConversationSummary updated = new ConversationSummary(text, batch.throughId(), 0, null);
                                 if (lock.isOwner() && sessions.saveSummary(
                                         userId, execution, existing.throughTurnId(), updated)) {
+                                    node.attr("reason","SAVED");
                                     metrics.counter("agent.memory.summary", "result", "saved").increment();
                                     return updated;
                                 }
                                 return existing;
                             })
                             .onErrorResume(error -> {
+                                node.end("DEGRADED");
                                 recordFailure(userId, execution, existing, lock, error);
                                 return Mono.just(existing);
                             });
                 })
                 .defaultIfEmpty(existing)
                 .onErrorResume(error -> {
+                    node.attr("reason","READ_FAILED").end("DEGRADED");
                     LOGGER.warn("滚动摘要读取候选失败，sessionId={}, type={}",
                             sessionId, error.getClass().getSimpleName());
                     metrics.counter("agent.memory.summary", "result", "read_failed").increment();
@@ -238,10 +258,11 @@ public class RollingSummary {
      * @param batch 已组装的摘要批次
      * @return 校验通过的摘要正文；失败走错误信号由调用方降级
      */
-    private Mono<String> summarize(Batch batch) {
+    private Mono<String> summarize(Batch batch, TurnTrace.Node modelNode) {
         var options = GenerateOptions.builder().maxCompletionTokens(settings.maxTokens()).build();
         return model.stream(summaryInput(batch.transcript()), List.of(), options)
                 .<String>handle((response, sink) -> {
+                    modelNode.usage(response.getUsage());
                     if ("length".equals(response.getFinishReason()) || "max_tokens".equals(response.getFinishReason())) {
                         sink.error(new IllegalStateException("摘要生成达到输出上限"));
                         return;
